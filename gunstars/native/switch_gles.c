@@ -6,6 +6,10 @@
 #include <string.h>
 #include "switch_gles.h"
 
+#ifndef GL_TEXTURE1
+#define GL_TEXTURE1 0x84C1
+#endif
+
 struct swgl_texture {
     GLuint tex, fbo;
     int w, h, target, blend, filter;
@@ -15,7 +19,7 @@ struct swgl_texture {
 /* a GPU upscaler's shader and the places of its inputs */
 typedef struct {
     GLuint prog;
-    GLint u_tex, u_srcsize, u_texsize, u_scale;
+    GLint u_tex, u_srcsize, u_texsize, u_scale, u_idx, u_idxsize;
 } swgl_up_prog;
 
 struct swgl_renderer {
@@ -25,7 +29,8 @@ struct swgl_renderer {
     int bgra;
     GLuint prog_tex, vbo;
     GLint tex_dst, tex_out, tex_target, tex_src, tex_texsize, tex_sampler, tex_color;
-    swgl_up_prog up_scale2, up_scale3, up_mmpx, up_xbr;
+    swgl_up_prog up_scale2, up_scale3, up_mmpx, up_mmpx_comb, up_xbr;
+    swgl_texture *mmpx_idx, *mmpx_idx2;
     swgl_texture *cur_target;
     unsigned char *scratch;
     size_t scratch_cap;
@@ -254,13 +259,17 @@ static const char *const fs_scale3 =
     "    gl_FragColor = o / 255.0;\n"
     "}\n";
 
-/* MMPX 2x (the source pixel to 2 x 2), copied from mdrt_upscale's mmpx_rows. Brightness includes
- * transparency; dark or opaque pixels are the foreground. */
+/* MMPX, pass 1: one fragment per source pixel. It computes the four results (top left J,
+ * top right K, bottom left L, bottom right M) once and packs them into one RGBA8 texel.
+ * Each byte is the index of one of the five pixels around E (0 E, 1 B, 2 D, 3 F, 4 H).
+ * In MMPX every result is a copy of one of those five pixels (see mdrt_upscale's mmpx_rows),
+ * so the cheap 2x pass can get its color with one more fetch. Rules follow mmpx_rows in the
+ * same order, without branches: each guarded assignment is a select. */
 static const char *const fs_mmpx =
     UP_PIX_HEAD
     "float lum(vec4 c) { return (c.r + c.g + c.b + 1.0) * (256.0 - c.a); }\n"
     "bool ceq(vec4 a, vec4 b) { return all(equal(a, b)); }\n"
-    "vec4 sel(bool c, vec4 a, vec4 b) { return mix(b, a, c ? 1.0 : 0.0); }\n"
+    "float isel(bool c, float a, float b) { return c ? a : b; }\n"
     "bool all2(vec4 b, vec4 a0, vec4 a1) { return ceq(b, a0) && ceq(b, a1); }\n"
     "bool all3(vec4 b, vec4 a0, vec4 a1, vec4 a2) { return ceq(b, a0) && ceq(b, a1) && ceq(b, a2); }\n"
     "bool all4(vec4 b, vec4 a0, vec4 a1, vec4 a2, vec4 a3) { return ceq(b, a0) && ceq(b, a1) && ceq(b, a2) && ceq(b, a3); }\n"
@@ -268,9 +277,7 @@ static const char *const fs_mmpx =
     "bool none2(vec4 b, vec4 a0, vec4 a1) { return !ceq(b, a0) && !ceq(b, a1); }\n"
     "bool none4(vec4 b, vec4 a0, vec4 a1, vec4 a2, vec4 a3) { return !ceq(b, a0) && !ceq(b, a1) && !ceq(b, a2) && !ceq(b, a3); }\n"
     "void main() {\n"
-    "    vec2 outpx = floor(gl_FragCoord.xy);\n"
-    "    vec2 sp = floor(outpx * 0.5);\n"
-    "    vec2 sub = outpx - sp * 2.0;\n"
+    "    vec2 sp = floor(gl_FragCoord.xy);\n"
     "    vec4 A = pix(sp + vec2(-1.0, -1.0));\n"
     "    vec4 B = pix(sp + vec2(0.0, -1.0));\n"
     "    vec4 C = pix(sp + vec2(1.0, -1.0));\n"
@@ -281,66 +288,76 @@ static const char *const fs_mmpx =
     "    vec4 H = pix(sp + vec2(0.0, 1.0));\n"
     "    vec4 I = pix(sp + vec2(1.0, 1.0));\n"
     "    if (ceq(A, E) && ceq(B, E) && ceq(C, E) && ceq(D, E) && ceq(F, E) && ceq(G, E) && ceq(H, E) && ceq(I, E)) {\n"
-    "        gl_FragColor = E / 255.0;\n"
+    "        gl_FragColor = vec4(0.0);\n"
     "        return;\n"
     "    }\n"
     "    vec4 P = pix(sp + vec2(0.0, -2.0));\n"
     "    vec4 Q = pix(sp + vec2(-2.0, 0.0));\n"
     "    vec4 R = pix(sp + vec2(2.0, 0.0));\n"
     "    vec4 S = pix(sp + vec2(0.0, 2.0));\n"
-    "    vec4 T0 = pix(sp + vec2(3.0, 0.0));\n"
-    "    vec4 T1 = pix(sp + vec2(-3.0, 0.0));\n"
-    "    vec4 T2 = pix(sp + vec2(0.0, 3.0));\n"
-    "    vec4 T3 = pix(sp + vec2(0.0, -3.0));\n"
-    "    vec4 U0 = pix(sp + vec2(2.0, -1.0));\n"
-    "    vec4 U1 = pix(sp + vec2(-2.0, -1.0));\n"
-    "    vec4 U2 = pix(sp + vec2(2.0, 1.0));\n"
-    "    vec4 U3 = pix(sp + vec2(-2.0, 1.0));\n"
-    "    vec4 U4 = pix(sp + vec2(1.0, 2.0));\n"
-    "    vec4 U5 = pix(sp + vec2(1.0, -2.0));\n"
-    "    vec4 U6 = pix(sp + vec2(-1.0, 2.0));\n"
-    "    vec4 U7 = pix(sp + vec2(-1.0, -2.0));\n"
-    "    /* the rules follow mdrt_upscale's mmpx_rows in the same order, but without branches:\n"
-    "       each guarded assignment is a select, so the GPU does the same work for every pixel */\n"
     "    float Bl = lum(B), Dl = lum(D), El = lum(E), Fl = lum(F), Hl = lum(H);\n"
-    "    vec4 J = sel(ceq(D, B) && !ceq(D, H) && !ceq(D, F) && (El >= Dl || ceq(E, A)) && any3(E, A, C, G) && (El < Dl || !ceq(A, D) || !ceq(E, P) || !ceq(E, Q)), D, E);\n"
-    "    vec4 K = sel(ceq(B, F) && !ceq(B, D) && !ceq(B, H) && (El >= Bl || ceq(E, C)) && any3(E, A, C, I) && (El < Bl || !ceq(C, B) || !ceq(E, P) || !ceq(E, R)), B, E);\n"
-    "    vec4 L = sel(ceq(H, D) && !ceq(H, F) && !ceq(H, B) && (El >= Hl || ceq(E, G)) && any3(E, A, G, I) && (El < Hl || !ceq(G, H) || !ceq(E, S) || !ceq(E, Q)), H, E);\n"
-    "    vec4 M = sel(ceq(F, H) && !ceq(F, B) && !ceq(F, D) && (El >= Fl || ceq(E, I)) && any3(E, C, G, I) && (El < Fl || !ceq(I, H) || !ceq(E, R) || !ceq(E, S)), F, E);\n"
-    "    bool m1 = !ceq(E, F) && all4(E, C, I, D, Q) && all2(F, B, H) && !ceq(F, T0);\n"
-    "    K = sel(m1, F, K); M = sel(m1, F, M);\n"
-    "    bool m2 = !ceq(E, D) && all4(E, A, G, F, R) && all2(D, B, H) && !ceq(D, T1);\n"
-    "    J = sel(m2, D, J); L = sel(m2, D, L);\n"
-    "    bool m3 = !ceq(E, H) && all4(E, G, I, B, P) && all2(H, D, F) && !ceq(H, T2);\n"
-    "    L = sel(m3, H, L); M = sel(m3, H, M);\n"
-    "    bool m4 = !ceq(E, B) && all4(E, A, C, H, S) && all2(B, D, F) && !ceq(B, T3);\n"
-    "    J = sel(m4, B, J); K = sel(m4, B, K);\n"
+    "    float J = isel(ceq(D, B) && !ceq(D, H) && !ceq(D, F) && (El >= Dl || ceq(E, A)) && any3(E, A, C, G) && (El < Dl || !ceq(A, D) || !ceq(E, P) || !ceq(E, Q)), 2.0, 0.0);\n"
+    "    float K = isel(ceq(B, F) && !ceq(B, D) && !ceq(B, H) && (El >= Bl || ceq(E, C)) && any3(E, A, C, I) && (El < Bl || !ceq(C, B) || !ceq(E, P) || !ceq(E, R)), 1.0, 0.0);\n"
+    "    float L = isel(ceq(H, D) && !ceq(H, F) && !ceq(H, B) && (El >= Hl || ceq(E, G)) && any3(E, A, G, I) && (El < Hl || !ceq(G, H) || !ceq(E, S) || !ceq(E, Q)), 4.0, 0.0);\n"
+    "    float M = isel(ceq(F, H) && !ceq(F, B) && !ceq(F, D) && (El >= Fl || ceq(E, I)) && any3(E, C, G, I) && (El < Fl || !ceq(I, H) || !ceq(E, R) || !ceq(E, S)), 3.0, 0.0);\n"
+    "    bool m1 = !ceq(E, F) && all4(E, C, I, D, Q) && all2(F, B, H) && !ceq(F, pix(sp + vec2(3.0, 0.0)));\n"
+    "    K = isel(m1, 3.0, K); M = isel(m1, 3.0, M);\n"
+    "    bool m2 = !ceq(E, D) && all4(E, A, G, F, R) && all2(D, B, H) && !ceq(D, pix(sp + vec2(-3.0, 0.0)));\n"
+    "    J = isel(m2, 2.0, J); L = isel(m2, 2.0, L);\n"
+    "    bool m3 = !ceq(E, H) && all4(E, G, I, B, P) && all2(H, D, F) && !ceq(H, pix(sp + vec2(0.0, 3.0)));\n"
+    "    L = isel(m3, 4.0, L); M = isel(m3, 4.0, M);\n"
+    "    bool m4 = !ceq(E, B) && all4(E, A, C, H, S) && all2(B, D, F) && !ceq(B, pix(sp + vec2(0.0, -3.0)));\n"
+    "    J = isel(m4, 1.0, J); K = isel(m4, 1.0, K);\n"
     "    bool m5 = Bl < El && all4(E, G, H, I, S) && none4(E, A, D, C, F);\n"
-    "    J = sel(m5, B, J); K = sel(m5, B, K);\n"
+    "    J = isel(m5, 1.0, J); K = isel(m5, 1.0, K);\n"
     "    bool m6 = Hl < El && all4(E, A, B, C, P) && none4(E, D, G, I, F);\n"
-    "    L = sel(m6, H, L); M = sel(m6, H, M);\n"
+    "    L = isel(m6, 4.0, L); M = isel(m6, 4.0, M);\n"
     "    bool m7 = Fl < El && all4(E, A, D, G, Q) && none4(E, B, C, I, H);\n"
-    "    K = sel(m7, F, K); M = sel(m7, F, M);\n"
+    "    K = isel(m7, 3.0, K); M = isel(m7, 3.0, M);\n"
     "    bool m8 = Dl < El && all4(E, C, F, I, R) && none4(E, B, A, G, H);\n"
-    "    J = sel(m8, D, J); L = sel(m8, D, L);\n"
+    "    J = isel(m8, 2.0, J); L = isel(m8, 2.0, L);\n"
     "    bool s1 = !ceq(H, B);\n"
     "    bool s2 = s1 && !ceq(H, A) && !ceq(H, E) && !ceq(H, C);\n"
-    "    L = sel(s2 && all3(H, G, F, R) && none2(H, D, U0), M, L);\n"
-    "    M = sel(s2 && all3(H, I, D, Q) && none2(H, F, U1), L, M);\n"
+    "    L = isel(s2 && all3(H, G, F, R) && none2(H, D, pix(sp + vec2(2.0, -1.0))), M, L);\n"
+    "    M = isel(s2 && all3(H, I, D, Q) && none2(H, F, pix(sp + vec2(-2.0, -1.0))), L, M);\n"
     "    bool s3 = s1 && !ceq(B, I) && !ceq(B, G) && !ceq(B, E);\n"
-    "    J = sel(s3 && all3(B, A, F, R) && none2(B, D, U2), K, J);\n"
-    "    K = sel(s3 && all3(B, C, D, Q) && none2(B, F, U3), J, K);\n"
+    "    J = isel(s3 && all3(B, A, F, R) && none2(B, D, pix(sp + vec2(2.0, 1.0))), K, J);\n"
+    "    K = isel(s3 && all3(B, C, D, Q) && none2(B, F, pix(sp + vec2(-2.0, 1.0))), J, K);\n"
     "    bool s4 = !ceq(F, D);\n"
     "    bool s5 = s4 && !ceq(D, I) && !ceq(D, E) && !ceq(D, C);\n"
-    "    J = sel(s5 && all3(D, A, H, S) && none2(D, B, U4), L, J);\n"
-    "    L = sel(s5 && all3(D, G, B, P) && none2(D, H, U5), J, L);\n"
+    "    J = isel(s5 && all3(D, A, H, S) && none2(D, B, pix(sp + vec2(1.0, 2.0))), L, J);\n"
+    "    L = isel(s5 && all3(D, G, B, P) && none2(D, H, pix(sp + vec2(1.0, -2.0))), J, L);\n"
     "    bool s6 = s4 && !ceq(F, E) && !ceq(F, A) && !ceq(F, G);\n"
-    "    K = sel(s6 && all3(F, C, H, S) && none2(F, B, U6), M, K);\n"
-    "    M = sel(s6 && all3(F, I, B, P) && none2(F, H, U7), K, M);\n"
-    "    vec4 o;\n"
-    "    if (sub.y < 0.5) o = (sub.x < 0.5) ? J : K;\n"
-    "    else o = (sub.x < 0.5) ? L : M;\n"
-    "    gl_FragColor = o / 255.0;\n"
+    "    K = isel(s6 && all3(F, C, H, S) && none2(F, B, pix(sp + vec2(-1.0, 2.0))), M, K);\n"
+    "    M = isel(s6 && all3(F, I, B, P) && none2(F, H, pix(sp + vec2(-1.0, -2.0))), K, M);\n"
+    "    gl_FragColor = vec4(J, K, L, M) / 255.0;\n"
+    "}\n";
+
+/* MMPX, pass 2: each output pixel takes its index byte from the 2x2 block of its source
+ * pixel and copies the matching neighbor (clamped like pix()). */
+static const char *const fs_mmpx_comb =
+    "precision highp float;\n"
+    "uniform sampler2D u_tex;\n"
+    "uniform sampler2D u_idx;\n"
+    "uniform vec2 u_srcsize;\n"
+    "uniform vec2 u_texsize;\n"
+    "uniform vec2 u_idxsize;\n"
+    "vec4 pix(vec2 p) {\n"
+    "    vec2 q = clamp(p, vec2(0.0), u_srcsize - vec2(1.0));\n"
+    "    return floor(texture2D(u_tex, (q + vec2(0.5)) / u_texsize) * 255.0 + 0.5);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 outpx = floor(gl_FragCoord.xy);\n"
+    "    vec2 sp = floor(outpx * 0.5);\n"
+    "    vec2 sub = outpx - sp * 2.0;\n"
+    "    vec4 ix = floor(texture2D(u_idx, (sp + vec2(0.5)) / u_idxsize) * 255.0 + 0.5);\n"
+    "    float k = (sub.y < 0.5) ? ((sub.x < 0.5) ? ix.x : ix.y) : ((sub.x < 0.5) ? ix.z : ix.w);\n"
+    "    vec2 off = vec2(0.0);\n"
+    "    off = mix(off, vec2(0.0, -1.0), step(0.5, k));\n"
+    "    off = mix(off, vec2(-1.0, 0.0), step(1.5, k));\n"
+    "    off = mix(off, vec2(1.0, 0.0), step(2.5, k));\n"
+    "    off = mix(off, vec2(0.0, 1.0), step(3.5, k));\n"
+    "    gl_FragColor = pix(sp + off) / 255.0;\n"
     "}\n";
 
 static GLuint compile_shader(GLenum type, const char *src, const char *name)
@@ -401,6 +418,8 @@ static void init_up_prog(swgl_renderer *r, swgl_up_prog *p, const char *fs, cons
     p->u_srcsize = glGetUniformLocation(p->prog, "u_srcsize");
     p->u_texsize = glGetUniformLocation(p->prog, "u_texsize");
     p->u_scale = glGetUniformLocation(p->prog, "u_scale");
+    p->u_idx = glGetUniformLocation(p->prog, "u_idx");
+    p->u_idxsize = glGetUniformLocation(p->prog, "u_idxsize");
 }
 
 int swgl_init(swgl_renderer **out, SDL_Window *win)
@@ -431,11 +450,13 @@ int swgl_init(swgl_renderer **out, SDL_Window *win)
     init_up_prog(r, &r->up_scale2, fs_scale2, "scale2x");
     init_up_prog(r, &r->up_scale3, fs_scale3, "scale3x");
     init_up_prog(r, &r->up_mmpx, fs_mmpx, "mmpx");
+    init_up_prog(r, &r->up_mmpx_comb, fs_mmpx_comb, "mmpx combine");
     init_up_prog(r, &r->up_xbr, fs_xbr, "xbr");
-    int any_up = r->up_scale2.prog || r->up_scale3.prog || r->up_mmpx.prog || r->up_xbr.prog;
+    int mmpx_ok = r->up_mmpx.prog && r->up_mmpx_comb.prog;
+    int any_up = r->up_scale2.prog || r->up_scale3.prog || mmpx_ok || r->up_xbr.prog;
     fprintf(stderr, "[gles] GPU upscalers:%s%s%s%s%s\n",
             r->up_scale2.prog ? " scale2x" : "", r->up_scale3.prog ? " scale3x" : "",
-            r->up_mmpx.prog ? " mmpx2x mmpx4x" : "", r->up_xbr.prog ? " xbr2x xbr3x xbr4x" : "",
+            mmpx_ok ? " mmpx2x mmpx4x" : "", r->up_xbr.prog ? " xbr2x xbr3x xbr4x" : "",
             any_up ? "" : " none");
     r->tex_dst = glGetUniformLocation(r->prog_tex, "u_dst");
     r->tex_out = glGetUniformLocation(r->prog_tex, "u_out");
@@ -466,7 +487,10 @@ void swgl_shutdown(swgl_renderer *r)
     if (r->up_scale2.prog) glDeleteProgram(r->up_scale2.prog);
     if (r->up_scale3.prog) glDeleteProgram(r->up_scale3.prog);
     if (r->up_mmpx.prog) glDeleteProgram(r->up_mmpx.prog);
+    if (r->up_mmpx_comb.prog) glDeleteProgram(r->up_mmpx_comb.prog);
     if (r->up_xbr.prog) glDeleteProgram(r->up_xbr.prog);
+    if (r->mmpx_idx) swgl_texture_destroy(r, r->mmpx_idx);
+    if (r->mmpx_idx2) swgl_texture_destroy(r, r->mmpx_idx2);
     if (r->vbo) glDeleteBuffers(1, &r->vbo);
     free(r->scratch);
     if (r->ctx) SDL_GL_DeleteContext(r->ctx);
@@ -675,7 +699,7 @@ int swgl_upscale_supported(swgl_renderer *r, int method)
     switch (method) {
     case SWGL_UP_SCALE2X: return r->up_scale2.prog != 0;
     case SWGL_UP_SCALE3X: return r->up_scale3.prog != 0;
-    case SWGL_UP_MMPX2X: case SWGL_UP_MMPX4X: return r->up_mmpx.prog != 0;
+    case SWGL_UP_MMPX2X: case SWGL_UP_MMPX4X: return r->up_mmpx.prog && r->up_mmpx_comb.prog;
     case SWGL_UP_XBR2X: case SWGL_UP_XBR3X: case SWGL_UP_XBR4X: return r->up_xbr.prog != 0;
     }
     return 0;
@@ -707,6 +731,48 @@ static int up_draw(swgl_renderer *r, swgl_up_prog *p, swgl_texture *src, swgl_te
     return 1;
 }
 
+/* the internal target for MMPX's index pass, resized when the picture size changes */
+static int mmpx_idx_ready(swgl_renderer *r, swgl_texture **slot, int w, int h)
+{
+    if (*slot && ((*slot)->w != w || (*slot)->h != h)) { swgl_texture_destroy(r, *slot); *slot = NULL; }
+    if (!*slot) *slot = swgl_texture_create(r, w, h, 1, SWGL_BLEND_NONE, SWGL_FILTER_NEAREST);
+    return *slot != NULL;
+}
+
+/* expand the packed index target and its source to 2x into dst */
+static int up_draw_mmpx_comb(swgl_renderer *r, swgl_texture *src, swgl_texture *idx,
+                              swgl_texture *dst, int w, int h)
+{
+    swgl_up_prog *p = &r->up_mmpx_comb;
+    if (!p->prog || !src || !idx || !dst || !dst->fbo || w <= 0 || h <= 0) return 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, dst->fbo);
+    glViewport(0, 0, dst->w, dst->h);
+    glDisable(GL_BLEND);
+    glUseProgram(p->prog);
+    glUniform1i(p->u_tex, 0);
+    glUniform1i(p->u_idx, 1);
+    glUniform2f(p->u_srcsize, (float)w, (float)h);
+    glUniform2f(p->u_texsize, (float)src->w, (float)src->h);
+    glUniform2f(p->u_idxsize, (float)idx->w, (float)idx->h);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, src->tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, idx->tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glActiveTexture(GL_TEXTURE0);
+    glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (const void *)0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return 1;
+}
+
 int swgl_upscale_render(swgl_renderer *r, int method, swgl_texture *src, swgl_texture *dst,
                         swgl_texture *mid, int w, int h)
 {
@@ -722,11 +788,18 @@ int swgl_upscale_render(swgl_renderer *r, int method, swgl_texture *src, swgl_te
     switch (method) {
     case SWGL_UP_SCALE2X: ok = up_draw(r, &r->up_scale2, src, dst, 2.0f, w, h); break;
     case SWGL_UP_SCALE3X: ok = up_draw(r, &r->up_scale3, src, dst, 3.0f, w, h); break;
-    case SWGL_UP_MMPX2X: ok = up_draw(r, &r->up_mmpx, src, dst, 2.0f, w, h); break;
+    case SWGL_UP_MMPX2X:
+        if (!mmpx_idx_ready(r, &r->mmpx_idx, w, h)) return 0;
+        ok = up_draw(r, &r->up_mmpx, src, r->mmpx_idx, 2.0f, w, h)
+             && up_draw_mmpx_comb(r, src, r->mmpx_idx, dst, w, h);
+        break;
     case SWGL_UP_MMPX4X:
         if (!mid || !mid->fbo || mid->w < w * 2 || mid->h < h * 2) return 0;
-        ok = up_draw(r, &r->up_mmpx, src, mid, 2.0f, w, h)
-             && up_draw(r, &r->up_mmpx, mid, dst, 2.0f, w * 2, h * 2);
+        if (!mmpx_idx_ready(r, &r->mmpx_idx, w, h) || !mmpx_idx_ready(r, &r->mmpx_idx2, w * 2, h * 2)) return 0;
+        ok = up_draw(r, &r->up_mmpx, src, r->mmpx_idx, 2.0f, w, h)
+             && up_draw_mmpx_comb(r, src, r->mmpx_idx, mid, w, h)
+             && up_draw(r, &r->up_mmpx, mid, r->mmpx_idx2, 2.0f, w * 2, h * 2)
+             && up_draw_mmpx_comb(r, mid, r->mmpx_idx2, dst, w * 2, h * 2);
         break;
     case SWGL_UP_XBR2X: ok = up_draw(r, &r->up_xbr, src, dst, 2.0f, w, h); break;
     case SWGL_UP_XBR3X: ok = up_draw(r, &r->up_xbr, src, dst, 3.0f, w, h); break;

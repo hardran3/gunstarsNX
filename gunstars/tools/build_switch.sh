@@ -15,12 +15,13 @@ if [ "${1:-}" != "--inside" ]; then
     IMAGE=${SWITCH_IMAGE:-docker.io/devkitpro/devkita64:latest}
     command -v podman >/dev/null || { echo "podman is required" >&2; exit 1; }
     podman image exists "$IMAGE" || { echo "missing image: $IMAGE" >&2; exit 1; }
+    # The repo .git sits above $ROOT, so podman cannot see it. Read the build id here.
+    BUILD_ID=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null | cut -c1-12 || true)
+    if [ -n "$BUILD_ID" ] && ! git -C "$ROOT" diff --quiet HEAD 2>/dev/null; then BUILD_ID="$BUILD_ID-dirty"; fi
     echo "== building with $IMAGE =="
     podman run --rm --userns=keep-id \
         -e HOME=/tmp \
-        -e GIT_CONFIG_COUNT=1 \
-        -e GIT_CONFIG_KEY_0=safe.directory \
-        -e GIT_CONFIG_VALUE_0=/work/gunstars \
+        -e GUNSTAR_BUILD_ID="${BUILD_ID:-unknown}" \
         -v "$ROOT:/work/gunstars:Z" -w /work/gunstars \
         "$IMAGE" bash /work/gunstars/tools/build_switch.sh --inside
     if command -v zip >/dev/null 2>&1; then
@@ -44,8 +45,11 @@ mkdir -p "$OBJ/core" "$OBJ/game" "$OBJ/native" "$OBJ/sdl2" "$PACKAGE"
 
 echo "== generated files =="
 python3 tools/gen_ports.py
-c=$(git rev-parse HEAD 2>/dev/null | cut -c1-12 || true)
-if [ -n "$c" ] && ! git diff --quiet HEAD 2>/dev/null; then c="$c-dirty"; fi
+c=${GUNSTAR_BUILD_ID:-}
+if [ -z "$c" ]; then
+    c=$(git rev-parse HEAD 2>/dev/null | cut -c1-12 || true)
+    if [ -n "$c" ] && ! git diff --quiet HEAD 2>/dev/null; then c="$c-dirty"; fi
+fi
 printf '#define GUNSTAR_BUILD "%s"\n' "${c:-unknown}" > build/build_id.h
 echo "build id: ${c:-unknown}"
 

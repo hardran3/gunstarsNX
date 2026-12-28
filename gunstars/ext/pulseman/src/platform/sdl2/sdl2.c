@@ -2992,36 +2992,11 @@ static void say_draw(sdl *s, const SDL_Rect *dst, int cols, int lines)
     ren_copy(s, s->say_tex, &src, &to);
 }
 
-#ifdef __SWITCH__
-/* temporary timing probe for the upscaler test build */
-typedef struct draw_probe {
-    uint32_t start;
-    int method, frames;
-    uint64_t up_sum, up_max, upload_sum, upload_max, render_sum, render_max;
-    uint64_t present_sum, present_max, draw_sum, draw_max;
-    double freq;
-} draw_probe;
-static draw_probe probe;
-
-static void probe_reset(draw_probe *p, int method)
-{
-    memset(p, 0, sizeof *p);
-    p->start = SDL_GetTicks();
-    p->method = method;
-    p->freq = (double)SDL_GetPerformanceFrequency();
-    if (p->freq <= 0) p->freq = 1;
-}
-#endif
-
 /* the game's frame through the looks: blended, upscaled, scaled to the window, then the tube's
  * scanlines and mask multiplied in and the picture added again at their lift (the menu: as it is) */
 static void draw(sdl *s)
 {
     int game = !s->menu_open, method = game ? s->upscale : MDRT_UPSCALE_OFF, blend = game ? s->blend : MDRT_BLEND_OFF;
-#ifdef __SWITCH__
-    uint64_t probe_draw0 = SDL_GetPerformanceCounter();
-    uint64_t probe_up = 0, probe_upload = 0, probe_render = 0, probe_present = 0;
-#endif
     int tube = game && mdrt_look_tube(s->scanlines, s->mask);
     if ((method || blend) && !frame_ready(s)) method = blend = 0;
     int f = mdrt_upscale_factor(method);
@@ -3041,13 +3016,7 @@ static void draw(sdl *s)
     } else if (fresh && work) {                           /* (taken, then worked on outside the lock) */
         for (int y = 0; y < h; y++) memcpy(s->frame + y * 320, s->picture + y * 320, (size_t)w * 4);
     } else if (fresh) {
-#ifdef __SWITCH__
-        uint64_t ut0 = SDL_GetPerformanceCounter();
-#endif
         tex_update(s, s->tex, NULL, s->picture, 320 * 4);
-#ifdef __SWITCH__
-        probe_upload += SDL_GetPerformanceCounter() - ut0;
-#endif
     }
     s->fresh = 0;
     SDL_UnlockMutex(s->lock);
@@ -3072,43 +3041,21 @@ static void draw(sdl *s)
 #ifdef __SWITCH__
                 if (gpu_up) {
                     SDL_Rect r = { 0, 0, w, h };
-                    uint64_t t0 = SDL_GetPerformanceCounter();
                     tex_update(s, s->tex, &r, px, 320 * 4);
-                    uint64_t t1 = SDL_GetPerformanceCounter();
-                    probe_upload += t1 - t0;
-                    t0 = t1;
                     if (!swgl_upscale_render(s->ren, gpu_m, s->tex, s->gpu_tex, s->gpu_mid, w, h)) {
                         gpu_up = 0;                           /* (shader or target failed: CPU this frame) */
                         if (!big_ready(s, f)) { method = MDRT_UPSCALE_OFF; f = 1; }
                     }
-                    probe_up += SDL_GetPerformanceCounter() - t0;
                 }
 #endif
                 if (method && !gpu_up) {
                     SDL_Rect r = { 0, 0, w * f, h * f };
-#ifdef __SWITCH__
-                    uint64_t t0 = SDL_GetPerformanceCounter();
-#endif
                     mdrt_upscale(method, px, w, h, 320, s->big, w * f, s->big_scratch);
-#ifdef __SWITCH__
-                    uint64_t t1 = SDL_GetPerformanceCounter();
-                    probe_up += t1 - t0;
-                    t0 = t1;
-#endif
                     tex_update(s, s->big_tex, &r, s->big, w * f * 4);
-#ifdef __SWITCH__
-                    probe_upload += SDL_GetPerformanceCounter() - t0;
-#endif
                 }
             } else {
                 SDL_Rect r = { 0, 0, w, h };
-#ifdef __SWITCH__
-                uint64_t t0 = SDL_GetPerformanceCounter();
-#endif
                 tex_update(s, s->tex, &r, px, 320 * 4);
-#ifdef __SWITCH__
-                probe_upload += SDL_GetPerformanceCounter() - t0;
-#endif
             }
         }
         if (method) {
@@ -3126,9 +3073,6 @@ static void draw(sdl *s)
     ren_output_size(s, &ww, &wh);
     mdrt_view v = mdrt_view_place(ww, wh, w, h, s->scale, s->aspect);
     SDL_Rect src = { 0, 0, w, h }, dst = { v.x, v.y, v.w, v.h }, *from = &src;
-#ifdef __SWITCH__
-    uint64_t probe_r0 = SDL_GetPerformanceCounter();
-#endif
     ren_clear(s);
     tex_blend(tex, SDL_BLENDMODE_NONE);
     tex_filter(tex, s->scale == MDRT_SCALE_SHARP ? 1 : 0);
@@ -3164,47 +3108,10 @@ static void draw(sdl *s)
     }
     if (s->show_fps && game) fps_draw(s, &dst, cols, lines);
     if (game || s->say_until) say_draw(s, &dst, cols, lines);
-#ifdef __SWITCH__
-    probe_render = SDL_GetPerformanceCounter() - probe_r0;
-    uint64_t probe_p0 = SDL_GetPerformanceCounter();
-#endif
     ren_present(s);
-#ifdef __SWITCH__
-    probe_present = SDL_GetPerformanceCounter() - probe_p0;
-#endif
     SDL_AtomicAdd(&s->frames_made, 1);                   /* (frames actually drawn, a second) */
 #ifdef __SWITCH__
     gunstars_saltynx_frame((uint32_t)ww, (uint32_t)wh); /* (FPS and resolution for SaltyNX overlays) */
-    if (game) {
-        uint64_t draw_ticks = SDL_GetPerformanceCounter() - probe_draw0;
-        if (!probe.start || probe.method != s->upscale) probe_reset(&probe, s->upscale);
-        probe.frames++;
-        probe.up_sum += probe_up;
-        if (probe_up > probe.up_max) probe.up_max = probe_up;
-        probe.upload_sum += probe_upload;
-        if (probe_upload > probe.upload_max) probe.upload_max = probe_upload;
-        probe.render_sum += probe_render;
-        if (probe_render > probe.render_max) probe.render_max = probe_render;
-        probe.present_sum += probe_present;
-        if (probe_present > probe.present_max) probe.present_max = probe_present;
-        probe.draw_sum += draw_ticks;
-        if (draw_ticks > probe.draw_max) probe.draw_max = draw_ticks;
-        uint32_t elapsed = SDL_GetTicks() - probe.start;
-        if (elapsed >= 2000) {
-            double pf = probe.freq;
-            int n = probe.frames ? probe.frames : 1;
-            fprintf(stderr, "perf: %s, %.1f fps, %d frames in %u ms | draw %.2f/%.2f | scale %.2f/%.2f | upload %.2f/%.2f | render %.2f/%.2f | present %.2f/%.2f ms (avg/max)\n",
-                    mdrt_upscale_name(probe.method), n * 1000.0 / (double)elapsed, n, elapsed,
-                    probe.draw_sum * 1000.0 / (pf * n), probe.draw_max * 1000.0 / pf,
-                    probe.up_sum * 1000.0 / (pf * n), probe.up_max * 1000.0 / pf,
-                    probe.upload_sum * 1000.0 / (pf * n), probe.upload_max * 1000.0 / pf,
-                    probe.render_sum * 1000.0 / (pf * n), probe.render_max * 1000.0 / pf,
-                    probe.present_sum * 1000.0 / (pf * n), probe.present_max * 1000.0 / pf);
-            probe_reset(&probe, s->upscale);
-        }
-    } else {
-        probe.start = 0;
-    }
 #endif
 }
 

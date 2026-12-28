@@ -11,7 +11,7 @@ GunstarsNX contains no game data. Bring your own copy of the game.
 It runs on a Switch under Atmosphère (homebrew menu or title override). Seen on the console:
 
 - Boot, menu, ROM picker, display, sound, controllers, save states, captures.
-- All 7 pixel upscalers on the GPU: Scale2x, Scale3x, MMPX 2x, MMPX 4x, xBR 2x, xBR 3x, xBR 4x. Scale2x/3x, MMPX 2x and xBR 2x/3x/4x hold 60 FPS at 1280x720. MMPX 4x was slow; its shader is now branchless and waits for a console retest.
+- All 7 pixel upscalers on the GPU: Scale2x, Scale3x, MMPX 2x, MMPX 4x, xBR 2x, xBR 3x, xBR 4x. Scale2x/3x, MMPX 2x/4x and xBR 2x/3x/4x hold 60 FPS at 1280x720. MMPX uses an indexed two-pass shader.
 - Audio at 48 kHz through libnx `audren`; game, render and audio threads pinned to cores 0, 1 and 2.
 - On-screen messages, FPS counter, SaltyNX FPS block for Status Monitor Overlay, software keyboard, `sdmc:/` ROM browser.
 
