@@ -390,8 +390,27 @@ typedef struct sdl {
     SDL_mutex *sw_audio_lock;
     int16_t *sw_audio_ring;
     Uint32 sw_audio_read, sw_audio_write, sw_audio_count, sw_audio_prefill;
+    /* the screen's 60 Hz with vsync on: one game frame for each refresh, and its sound */
+    SDL_atomic_t vsync_on;                 /* (the window's thread's video.vsync, for the game thread) */
+    SDL_atomic_t present_seq, present_done; /* (a frame handed to the window's thread; it showed it) */
+    uint64_t frame_start;                  /* (the game thread) when the last frame began (performance counts) */
+    int16_t *sw_resampled;                 /* the frame's sound squeezed for 60 Hz, for the ring */
+    size_t sw_resampled_cap;
+    uint64_t sw_res_pos;                   /* (Q32 input samples) the resampler's place in the next frame's sound */
+    int16_t sw_res_prev[2];                /* its last input sample (left, right) */
+    int sw_res_on;
 #endif
 } sdl;
+
+#ifdef __SWITCH__
+/* vsync on, an NTSC game, not in a netplay session and not fast or slow: the game runs at the
+ * screen's 60 Hz, one frame for each refresh */
+static int vsync_locked(sdl *s)
+{
+    return SDL_AtomicGet(&s->vsync_on) && s->cfg && !s->cfg->pal && !SDL_AtomicGet(&s->session) &&
+           !SDL_AtomicGet(&s->fast) && !SDL_AtomicGet(&s->slow);
+}
+#endif
 
 /* ---- the game thread's side --------------------------------------------------------------- */
 
@@ -419,6 +438,10 @@ static void present(void *user, const uint16_t *px, int w, int h, int pitch)
 {
     sdl *s = user;
     int curve = SDL_AtomicGet(&s->curve);
+#ifdef __SWITCH__
+    int lock = vsync_locked(s);
+    int seq = lock ? SDL_AtomicAdd(&s->present_seq, 1) + 1 : 0;
+#endif
     SDL_LockMutex(s->lock);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
@@ -441,6 +464,10 @@ static void present(void *user, const uint16_t *px, int w, int h, int pitch)
         mdrt_capture_picture(s->cap, px, w, h, pitch);
         SDL_UnlockMutex(s->cap_lock);
     }
+#ifdef __SWITCH__
+    if (seq)                                              /* (the swap's wait is the frame's time) */
+        while (SDL_AtomicGet(&s->present_done) < seq && !SDL_AtomicGet(&s->quit) && !SDL_AtomicGet(&s->stop)) SDL_Delay(1);
+#endif
 }
 
 static int held(sdl *s) { return !SDL_AtomicGet(&s->session) && (SDL_AtomicGet(&s->paused) || SDL_AtomicGet(&s->in_menu)); }
@@ -457,6 +484,8 @@ static void sw_audio_clear(sdl *s)
     if (!s->sw_audio_lock) return;
     SDL_LockMutex(s->sw_audio_lock);
     s->sw_audio_read = s->sw_audio_write = s->sw_audio_count = 0;
+    s->sw_res_on = 0;
+    s->sw_res_pos = 0;
     SDL_UnlockMutex(s->sw_audio_lock);
 }
 
@@ -616,13 +645,53 @@ static int stretch(sdl *s, const int16_t *in, int n)
 }
 #endif
 
+#ifdef __SWITCH__
+/* the frame's sound for a 60 Hz screen: the console makes it for 59.92 frames a second, so at 60 Hz
+ * the ring would grow by 0.13%. Squeeze each frame (about 2 cents higher) with linear
+ * interpolation; the phase and the last sample carry over from frame to frame. */
+static const int16_t *sw_resample(sdl *s, const int16_t *in, int frames, int *out)
+{
+    const uint64_t step = ((((uint64_t)MDRT_LINES_NTSC * MDRT_LINE_MCLKS) * 60u) << 32) / MDRT_MASTER_CLOCK_NTSC;
+    if (frames <= 0) { *out = 0; return in; }
+    if ((size_t)frames + 1 > s->sw_resampled_cap) {
+        int16_t *b = realloc(s->sw_resampled, ((size_t)frames + 1) * 2 * sizeof *b);
+        if (!b) { *out = frames; return in; }
+        s->sw_resampled = b;
+        s->sw_resampled_cap = (size_t)frames + 1;
+    }
+    if (!s->sw_res_on) {                                  /* (the start: at the first sample) */
+        s->sw_res_on = 1;
+        s->sw_res_pos = 0;
+        s->sw_res_prev[0] = in[0]; s->sw_res_prev[1] = in[1];
+    }
+    uint64_t pos = s->sw_res_pos;
+    int n = 0;
+    while ((pos >> 32) < (uint64_t)frames) {
+        int k = (int)(pos >> 32);
+        uint32_t f = (uint32_t)pos;
+        const int16_t *a = k ? in + 2 * (k - 1) : s->sw_res_prev, *b = in + 2 * k;
+        for (int c = 0; c < 2; c++)
+            s->sw_resampled[2 * n + c] = (int16_t)((int64_t)a[c] + ((((int64_t)b[c] - a[c]) * f) >> 32));
+        n++;
+        pos += step;
+    }
+    s->sw_res_pos = pos - ((uint64_t)frames << 32);
+    s->sw_res_prev[0] = in[2 * (frames - 1)]; s->sw_res_prev[1] = in[2 * (frames - 1) + 1];
+    *out = n;
+    return s->sw_resampled;
+}
+#endif
+
 /* the frame's sound, at the volume; none while fast, slow, paused or in the menu (the clock paces those) */
 static void audio(void *user, const int16_t *samples, int frames)
 {
     sdl *s = user;
     int session = SDL_AtomicGet(&s->session);
 #ifdef __SWITCH__
-    if (!SDL_AtomicGet(&s->sw_audio_on) || (!session && (SDL_AtomicGet(&s->fast) || SDL_AtomicGet(&s->slow) || held(s)))) return;
+    if (!SDL_AtomicGet(&s->sw_audio_on) || (!session && (SDL_AtomicGet(&s->fast) || SDL_AtomicGet(&s->slow) || held(s)))) {
+        s->sw_res_on = 0;
+        return;
+    }
 #else
     if (!s->dev || (!session && (SDL_AtomicGet(&s->fast) || SDL_AtomicGet(&s->slow) || held(s)))) return;
 #endif
@@ -640,6 +709,11 @@ static void audio(void *user, const int16_t *samples, int frames)
     }
 #ifdef __SWITCH__
     (void)session;
+    if (vsync_locked(s)) {                                /* (at 60 Hz: the frame's sound squeezed) */
+        int out = 0;
+        samples = sw_resample(s, samples, frames, &out);
+        frames = out;
+    } else s->sw_res_on = 0;
     sw_audio_push(s, samples, frames);
 #else
     int k = session && s->queued >= (unsigned)s->queue_frames ? stretch(s, samples, frames) : 0;
@@ -713,7 +787,22 @@ static int frame_wait(void *user)
 #ifdef __SWITCH__
     /* the console's own frame length, not the sound queue: SDL's Switch audio queue drains
      * slower than 48 kHz and held the game near 51 FPS */
-    if (!fast || speed) {
+    if (vsync_locked(s)) {
+        /* the screen's 60 Hz: present waits for the frame's swap. A floor of a refresh keeps the
+         * pace if a swap returns early (its buffer was free) */
+        s->next_tick = 0;
+        uint64_t freq = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
+        uint64_t period = freq / 60;
+        if (s->frame_start) {
+            while (!ending(s) && now - s->frame_start < period) {
+                uint64_t ms = (period - (now - s->frame_start)) * 1000 / freq;
+                if (ms > 1) SDL_Delay((Uint32)(ms - 1));
+                now = SDL_GetPerformanceCounter();
+            }
+        }
+        s->frame_start = now;
+    } else if (!fast || speed) {
+        s->frame_start = 0;
         uint64_t freq = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
         uint64_t period = freq * mdrt_frame_mclks(s->m) / mdrt_master_clock(s->m);
         if (slow) period *= 2;
@@ -724,7 +813,7 @@ static int frame_wait(void *user)
             uint64_t ms = (s->next_tick - now) * 1000 / freq;
             if (ms > 1) SDL_Delay((Uint32)(ms - 1));
         }
-    } else s->next_tick = 0;
+    } else { s->next_tick = 0; s->frame_start = 0; }
 #else
     if (s->dev && !fast && !slow) {                       /* the sound */
         if (s->queued >= (unsigned)s->queue_frames) {
@@ -1472,6 +1561,7 @@ static void screenshot(sdl *s)
 static void set_vsync(sdl *s)
 {
 #ifdef __SWITCH__
+    SDL_AtomicSet(&s->vsync_on, s->vsync ? 1 : 0);
     if (s->ren) swgl_set_vsync(s->ren, s->vsync);
 #else
 #if SDL_VERSION_ATLEAST(2, 0, 18)
@@ -3385,6 +3475,9 @@ static void draw(sdl *s)
     if (s->show_fps && game) fps_draw(s, &dst, cols, lines);
     if (game || s->say_until) say_draw(s, &dst, cols, lines);
     ren_present(s);
+#ifdef __SWITCH__
+    if (fresh) SDL_AtomicSet(&s->present_done, SDL_AtomicGet(&s->present_seq));   /* (the game thread waits) */
+#endif
     SDL_AtomicAdd(&s->frames_made, 1);                   /* (frames actually drawn, a second) */
 #ifdef __SWITCH__
     gunstars_saltynx_frame((uint32_t)ww, (uint32_t)wh); /* (FPS and resolution for SaltyNX overlays) */
@@ -3851,6 +3944,7 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     if (s->sw_audio_thread) { SDL_AtomicSet(&s->sw_audio_quit, 1); SDL_WaitThread(s->sw_audio_thread, NULL); s->sw_audio_thread = NULL; }
     if (s->sw_audio_lock) SDL_DestroyMutex(s->sw_audio_lock);
     free(s->sw_audio_ring);
+    free(s->sw_resampled);
     if (s->text_editing >= 0) SDL_StopTextInput();
 #else
     if (s->dev) SDL_CloseAudioDevice(s->dev);
