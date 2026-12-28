@@ -43,7 +43,8 @@ static void spark(uint16_t obj)
 
 static int out_of_view(uint16_t x, uint16_t y)
 {
-    return (uint16_t)(x - 0x80) > 0x140 || (uint16_t)(y - 0x80) > 0xE0;
+    uint16_t left = wide_left(), right = wide_right();
+    return (uint16_t)(x - left) > (uint16_t)(right - left) || (uint16_t)(y - 0x80) > 0xE0;
 }
 
 /* out of view: removed; hit (+$22 bit 6) or on a marked map cell: the spark */

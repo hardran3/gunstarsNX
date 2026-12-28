@@ -94,14 +94,23 @@ int mdrt_vdp_load(mdrt_vdp *v, const uint8_t *in, size_t size);
 /* the frame layer: the vertical blank flag in the status word */
 void mdrt_vdp_set_vblank(mdrt_vdp *v, int on);
 
-/* the active area: 256 or 320 wide (H32 / H40), 224 or 240 high (V28 / V30) */
+/* the active area: 256 or 320 wide (H32 / H40), 224 or 240 high (V28 / V30). Timing, HV and
+ * states keep this width; wide pictures are a renderer option only. */
 int mdrt_vdp_width(const mdrt_vdp *v);
 int mdrt_vdp_height(const mdrt_vdp *v);
 
-/* draw the active area into out (9-bit colours in bus format, pitch in pixels); _lines draws lines
- * from to to - 1 only, with the state as it stands */
+/* the widest picture the renderer draws: H40 with MDRT_VDP_MAX_EXTRA columns each side */
+enum { MDRT_VDP_MAX_WIDTH = 400, MDRT_VDP_MAX_EXTRA = 10 };
+
+/* the active area into out (9-bit colours in bus format, pitch in pixels); _lines draws lines
+ * from to to - 1 only, with the state as it stands. _wide draws H40 with extra_columns (0 to
+ * MDRT_VDP_MAX_EXTRA) extra columns each side, the original 320-pixel picture at x + extra_columns
+ * * 4; H32 ignores extra_columns and stays 256 wide. mdrt_vdp_render_width gives that width. */
+int mdrt_vdp_render_width(const mdrt_vdp *v, int extra_columns);
 void mdrt_vdp_render(const mdrt_vdp *v, uint16_t *out, int pitch);
 void mdrt_vdp_render_lines(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to);
+void mdrt_vdp_render_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns);
+void mdrt_vdp_render_lines_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to, int extra_columns);
 
 /* A frame drawn a line at a time as the beam passes each line's start (mdrt_vdp_line_start), the
  * way the oracle draws: the owner (the composition's clock, a trace's replay) sets `now` (master
@@ -117,10 +126,18 @@ typedef struct mdrt_vdp_beam {
     int pitch;
     int drawn;                  /* the lines drawn this frame */
     uint32_t now;               /* master clocks since the frame began */
-    uint8_t idx[320];           /* the last line drawn: each pixel's colour (0 the backdrop) */
+    uint8_t idx[320];           /* the last line drawn at the active width (0 the backdrop) */
+    uint8_t widx[MDRT_VDP_MAX_WIDTH]; /* the same at the wide picture's width when extra > 0 */
     int quiet;                  /* the lines counted, not drawn (a frame played again: mdrt_set_quiet) */
+    int extra;                  /* H40 extra columns each side (0: the active width) */
+    uint16_t *narrow;           /* when wide: the active-width picture copied each line, or NULL */
+    int narrow_pitch;
 } mdrt_vdp_beam;
 void mdrt_vdp_beam_start(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch);   /* a new frame */
+/* a new frame with H40 extra columns each side (0 to MDRT_VDP_MAX_EXTRA; H32 stays 256) */
+void mdrt_vdp_beam_start_wide(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns);
+/* when wide: copy each drawn line's centred active-width picture into out (pitch pixels) as well */
+void mdrt_vdp_beam_set_narrow(mdrt_vdp_beam *b, uint16_t *out, int pitch);
 void mdrt_vdp_beam_line(mdrt_vdp_beam *b);              /* draw the next line */
 void mdrt_vdp_beam_to(mdrt_vdp_beam *b, uint32_t t);    /* now = t, the lines started by then drawn */
 /* the frame's timing, from the start of the vertical blank (the active height's line, where the

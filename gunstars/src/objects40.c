@@ -664,8 +664,8 @@ static void die_walls(uint16_t obj)
 {
     int bounce;
     int left = bit8(obj + 0x18, 7);
-    if (!rd16(0x804E)) bounce = left ? (int16_t)(rd16(obj + O_X) - 0xA8) < 0 : (int16_t)(rd16(obj + O_X) - 0x198) >= 0;
-    else bounce = left ? (int16_t)(rd16(obj + O_X) - 0x90) < 0 : (int16_t)(rd16(obj + O_X) - 0x1B0) >= 0;
+    if (!rd16(0x804E)) bounce = left ? (int16_t)(rd16(obj + O_X) - wide_left_in(0x28)) < 0 : (int16_t)(rd16(obj + O_X) - wide_right_in(0x28)) >= 0;
+    else bounce = left ? (int16_t)(rd16(obj + O_X) - wide_left_in(0x10)) < 0 : (int16_t)(rd16(obj + O_X) - wide_right_in(0x10)) >= 0;
     if (!bounce) return;
     wr32(obj + 0x18, (uint32_t)-rd32(obj + 0x18));
     if (rd32(obj + 0x18)) QueueSound(0xE6);
@@ -883,12 +883,12 @@ static void blimp_chase(uint16_t obj)
     uint32_t v = rd32(obj + 0x18);
     int add;
     if ((int16_t)(rd16(rd16(0x80D8) + O_X) - rd16(obj + O_X)) >= 0) {
-        if ((int16_t)(rd16(obj + O_X) - 0x1C0) >= 0) add = 0;
+        if ((int16_t)(rd16(obj + O_X) - wide_right()) >= 0) add = 0;
         else if (v & 0x80000000u) add = 1;
         else if ((int32_t)(v - 0x12000) >= 0) return;
         else add = 1;
     } else {
-        if ((int16_t)(rd16(obj + O_X) - 0x80) < 0) add = 1;
+        if ((int16_t)(rd16(obj + O_X) - wide_left()) < 0) add = 1;
         else if (!(v & 0x80000000u)) add = 0;
         else if ((int32_t)(v - 0xFFFEE000u) < 0) return;
         else add = 0;
@@ -1215,7 +1215,7 @@ void StalkFire(uint16_t obj)
 /* $0406B4 */
 void Stalk(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x70) < 0) {
+    if ((int16_t)(rd16(obj + O_X) - (uint16_t)(wide_left() - 0x10)) < 0) {
         stalk_eye_remove(obj);
         stalk_remove(obj);
         return;

@@ -151,7 +151,9 @@ static uint16_t run_object(uint16_t obj, int draw)
             wr16(v_drawPtr, (uint16_t)(rd16(v_drawPtr) + 2));
         }
         if (!bit8(obj + O_FLAGS, 1)) return obj;
-        if ((uint16_t)(rd16(obj + O_X) - 0x70) <= 0x160 && (uint16_t)(rd16(obj + O_Y) - 0x40) <= 0x130) return obj;
+        uint16_t pad = game_wide ? GAME_WIDE_PAD : 0;
+        if ((uint16_t)(rd16(obj + O_X) - (0x70 - pad)) <= (uint16_t)(0x160 + 2 * pad)
+            && (uint16_t)(rd16(obj + O_Y) - 0x40) <= 0x130) return obj;
     }
     ObjectClear(obj);
     return obj;
@@ -187,9 +189,10 @@ void ObjectsSpawn(void)
 {
     if (bit8(v_cameraHold, 6) || bit8(v_cameraHold, 5)) return;
     if (rd16(v_camSpeedX) & 0x8000) return;
+    uint16_t pad = game_wide ? GAME_WIDE_PAD : 0;
     for (;;) {
         uint32_t entry = bus_rd32(rd32(v_layout));
-        if ((int16_t)(rd16(v_camX) + 0x140) < (int16_t)bus_rd16(entry)) return;
+        if ((int16_t)(rd16(v_camX) + 0x140 + pad) < (int16_t)bus_rd16(entry)) return;
         ObjectSpawn(entry);
         wr32(v_layout, rd32(v_layout) + 4);
     }

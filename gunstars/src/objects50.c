@@ -853,7 +853,7 @@ void Ally3D4Step14(uint16_t obj)
 void Ally3D4Step16(uint16_t obj)
 {
     wr32(obj + O_X, rd32(obj + O_X) - 0x18000);
-    if (!below(obj + O_X, 0x70)) return;
+    if (!below(obj + O_X, (uint16_t)(wide_left() - 0x10))) return;
     set8(obj + O_FLAGS, 4);
 }
 
@@ -956,7 +956,7 @@ void Ally3D8Step16(uint16_t obj)
     wr16(obj + O_X, (uint16_t)(rd16(obj + O_X) - 1));
     wr16(FIGURE + O_X, (uint16_t)(rd16(FIGURE + O_X) - 2));
     FigureBob(FIGURE);
-    if (!below(obj + O_X, 0x60)) return;
+    if (!below(obj + O_X, (uint16_t)(wide_left() - 0x20))) return;
     set8(obj + O_FLAGS, 4);
     set8(FIGURE + O_FLAGS, 4);
 }
@@ -1086,7 +1086,7 @@ static void drop_item_kind(uint16_t obj, uint16_t kind)
  * difficulty ($5114A). */
 void Crate5A4(uint16_t obj)
 {
-    if (below(obj + O_X, 0x80)) {
+    if (below(obj + O_X, wide_left())) {
         set8(obj + O_FLAGS, 4);
         return;
     }
@@ -1123,7 +1123,7 @@ void Crate5A4(uint16_t obj)
  * apart up from $20 below it. */
 void Block5AC(uint16_t obj)
 {
-    if (below(obj + O_X, 0x88)) {
+    if (below(obj + O_X, wide_left_in(8))) {
         set8(obj + O_FLAGS, 4);
         return;
     }
@@ -1199,7 +1199,7 @@ void Piece5B0(uint16_t obj)
 void Dust65C(uint16_t obj)
 {
     wr16(v_shakeSprites, 8);
-    if (below(obj + O_X, 0x88) || dec(obj + 0x48)) {
+    if (below(obj + O_X, wide_left_in(8)) || dec(obj + 0x48)) {
         set8(obj + O_FLAGS, 4);
         return;
     }
@@ -1403,7 +1403,7 @@ void Gems24(uint16_t obj)
     wr16(obj + 0x4A, 0);
     GemsOrbit(obj);
     add16(obj + O_X, 1);
-    if (below(obj + O_X, 0x1B0)) return;
+    if (below(obj + O_X, wide_right_in(0x10))) return;
     wr8(v_sceneSignal, 1);
     set8(obj + O_FLAGS, 4);
     uint16_t a0 = 0xCA40;
@@ -1462,7 +1462,7 @@ void Gunner650Wait(uint16_t obj)
 /* $0516D6. Types $650, $654. */
 void Gunner650(uint16_t obj)
 {
-    if (below(obj + O_X, 0x80)) {
+    if (below(obj + O_X, wide_left())) {
         set8(obj + O_FLAGS, 4);
         return;
     }
@@ -1490,7 +1490,7 @@ void Gunner650(uint16_t obj)
         wr16(obj + O_VITALITY, 0x78);
         Gunner650Wait(obj);
     }
-    if (!below(obj + O_X, 0x1D0)) return;
+    if (!below(obj + O_X, (uint16_t)(wide_right() + 0x10))) return;
     if (!dec(obj + 0x4A)) {
         if (rd16(obj + 0x4A)) return;
         anim(obj, 0x0E2A58);
@@ -1987,8 +1987,8 @@ void Mech20(uint16_t obj)
     }
     mech_stand(obj, MECH_FOOT_B);
     int on;
-    if (rd16(obj + 0x5C)) on = !below(obj + O_X, 0x1A0);
-    else on = (d1 & 0x8000) && !((int16_t)(d1 - 0xFF88) < 0) && !below(obj + O_X, 0x90);
+    if (rd16(obj + 0x5C)) on = !below(obj + O_X, wide_right_in(0x20));
+    else on = (d1 & 0x8000) && !((int16_t)(d1 - 0xFF88) < 0) && !below(obj + O_X, wide_left_in(0x10));
     if (on) back(obj, 4);
     else wr16(obj + O_STATE, 0x30);
     mech_land(obj);
@@ -2032,7 +2032,7 @@ void Mech28(uint16_t obj)
     }
     mech_stand(obj, MECH_FOOT_B);
     int on;
-    if (rd16(obj + 0x5C)) on = below(obj + O_X, 0x1C0);
+    if (rd16(obj + 0x5C)) on = below(obj + O_X, wide_right());
     else on = !(d1 & 0x8000);
     if (on) next(obj, 4);
     else wr16(obj + O_STATE, 0x34);
@@ -2104,12 +2104,12 @@ void Mech38(uint16_t obj)
         mech_tail(obj);
         return;
     }
-    if (!below(obj + O_X, 0x1C0)) {
+    if (!below(obj + O_X, wide_right())) {
         wr16(obj + 0x5C, 2);
         wr16(obj + O_STATE, 0x18);
         return;
     }
-    if (below(obj + O_X, 0x80)) {
+    if (below(obj + O_X, wide_left())) {
         if (below(v_difficulty, 4)) {
             wr16(obj + 0x5C, 2);
             wr16(obj + O_STATE, 0x24);
@@ -2243,7 +2243,7 @@ void Mech4C(uint16_t obj)
         mech_tail(obj);
         return;
     }
-    if (below(obj + O_X, 0x1C0)) {
+    if (below(obj + O_X, wide_right())) {
         wr16(obj + O_STATE, 0x40);
         wr16(obj + 0x52, 3);
         wr32(0xCBC8, 0x0E2A52);
@@ -2293,7 +2293,7 @@ void Mech5C(uint16_t obj)
         mech_tail(obj);
         return;
     }
-    if (below(obj + O_X, 0x80)) wr16(obj + O_STATE, 0x30);
+    if (below(obj + O_X, wide_left())) wr16(obj + O_STATE, 0x30);
     else back(obj, 4);
     mech_stand(obj, MECH_FOOT_B);
     mech_land(obj);
@@ -2440,7 +2440,7 @@ void Mech78(uint16_t obj)
     wr32(0xD0A8, 0x0E286E);
     wr32(0xCBC8, 0x0E2A3E);
     wr32(obj + 0x1C, 0xFFFE8000);
-    wr32(obj + 0x18, below(obj + O_X, 0xB0) ? 0xC000 : 0xFFFF4000);
+    wr32(obj + 0x18, below(obj + O_X, wide_left_in(0x30)) ? 0xC000 : 0xFFFF4000);
 }
 
 /* $05234A. Wrecked $C0 frames; then the head ($D040, $D0A0) thrown across. */
@@ -2632,7 +2632,7 @@ void MechBolt(uint16_t obj)
         wr32(obj + 0x2C, 0xFC04FC04);
         wr16(obj + 0x26, 3);
     }
-    if (below(obj + O_X, 0x80) || !below(obj + O_X, 0x1C0)) {
+    if (below(obj + O_X, wide_left()) || !below(obj + O_X, wide_right())) {
         wr16(obj + O_FLAGS, 0x1000);
         return;
     }
@@ -2901,8 +2901,8 @@ void PilotThink(uint16_t obj)
         step_by_longs(obj, 0x052CB0);
         return;
     }
-    if (below(obj + O_X, 0x88)) wr16(obj + O_X, 0x89);
-    if (!below(obj + O_X, 0x1B8)) wr16(obj + O_X, 0x1B7);
+    if (below(obj + O_X, wide_left_in(8))) wr16(obj + O_X, (uint16_t)(wide_left_in(8) + 1));
+    if (!below(obj + O_X, wide_right_in(8))) wr16(obj + O_X, (uint16_t)(wide_right_in(8) - 1));
     int knocked = 0;
     if (bit8(obj + 0x22, 5) && !bit8(obj + 7, 0)) {
         int was = bit8(obj + 0x23, 4);
@@ -3125,7 +3125,7 @@ static void claw_gone(uint16_t obj)
     }
     wr16(obj + O_STATE, 0);
     wr8(obj + 7, 0);
-    wr16(obj + O_X, 0x300);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x140));
     wr32(obj + 0x18, 0);
     wr32(obj + 0x1C, 0);
     wr16(obj + O_VITALITY, 0);
@@ -3140,7 +3140,7 @@ void Claw00(uint16_t obj)
 {
     next(obj, 4);
     wr16(obj + 0x50, obj);
-    wr16(obj + O_X, 0x200);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x40));
     wr16(obj + O_Y, 0xF0);
     wr32(obj + 0x54, 0);
     wr32(obj + 0x58, 0);
@@ -3332,7 +3332,7 @@ void Claw(uint16_t obj)
         return;
     }
     if (rd16(obj + O_STATE)) {
-        if (below(obj + O_X, 0x40)) {
+        if (below(obj + O_X, (uint16_t)(wide_left() - 0x40))) {
             claw_gone(obj);
             return;
         }
@@ -3655,7 +3655,7 @@ void GsSpark(uint16_t obj)
 {
     if (below(0xC9D8, 0x60)) return;
     if (bit8(v_gameFrames + 1, 0)) return;
-    if (below(obj + O_X, 0x80) || !below(obj + O_X, 0x1C0)) return;
+    if (below(obj + O_X, wide_left()) || !below(obj + O_X, wide_right())) return;
     uint16_t slot, t;
     if (!SlotFreeHigh(&slot, &t)) return;
     wr16(slot + O_TYPE, 0x100);
@@ -4566,9 +4566,9 @@ void GsMove(uint16_t obj)
  * $1E0: then its depth 8, x offset $100, $100 frames. */
 void Gs90(uint16_t obj)
 {
-    if (below(GS + O_X, 0x190)) wr32(0x8040, rd32(0x8040) - 0x20000);
+    if (below(GS + O_X, wide_right_in(0x30))) wr32(0x8040, rd32(0x8040) - 0x20000);
     else wr32(0x8040, rd32(0x8040) - 0x52000);
-    if (!below(GS + O_X, 0x1E0)) {
+    if (!below(GS + O_X, (uint16_t)(wide_right() + 0x20))) {
         wr16(GS + 0x50, 8);
         wr32(GS + 0x48, 0x1000000);
         next(obj, 4);

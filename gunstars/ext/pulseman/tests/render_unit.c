@@ -6,6 +6,7 @@
 
 static mdrt_vdp v;
 static uint16_t pic[320 * 240];
+static uint16_t widepic[400 * 240];
 
 #define PA 0xC000u      /* plane A */
 #define PB 0xE000u      /* plane B */
@@ -47,6 +48,21 @@ static void setup(void)
 }
 static void refresh_sat(void) { mdrt_vdp_state s; mdrt_vdp_get_state(&v, &s); mdrt_vdp_set_state(&v, &s); }
 static uint16_t at(int x, int y) { return pic[y * 320 + x]; }
+static uint16_t wat(int x, int y) { return widepic[y * 400 + x]; }
+static void setup_h40(void)
+{
+    setup();
+    v.s.reg[12] = 0x81;                                   /* H40 */
+}
+static int center_diff(void)
+{
+    mdrt_vdp_render(&v, pic, 320);
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    for (int y = 0; y < mdrt_vdp_height(&v); y++)
+        for (int x = 0; x < mdrt_vdp_width(&v); x++)
+            if (widepic[y * 400 + 40 + x] != pic[y * 320 + x]) return 1;
+    return 0;
+}
 #define COL(p, n) ((uint16_t)(((p) * 16 + (n)) * 2))
 
 static void planes_and_scroll(void)
@@ -201,11 +217,135 @@ static void column_scroll_and_window_bug(void)
     CHECK_EQ(at(36, 0), COL(0, 3));                       /* cell 4 */
 }
 
+/* H40 wide: 10 extra columns each side, the 320 picture at x + 40; H32 ignores extra */
+static void wide(void)
+{
+    setup_h40();
+    solid_tile(1, 3);
+    solid_tile(2, 7);
+    for (int c = 0; c < 64; c++) w16(PA + (uint32_t)c * 2, 0x0001);
+    w16(PA + 59 * 2, 0x0002);                             /* source x = -40 -> cell 59 */
+    w16(PA + 40 * 2, 0x2002);                             /* source x = 320 -> cell 40, palette 1 */
+    CHECK_EQ(mdrt_vdp_render_width(&v, 0), 320);
+    CHECK_EQ(mdrt_vdp_render_width(&v, 10), 400);
+    mdrt_vdp_render(&v, pic, 320);
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    CHECK_EQ(at(0, 0), COL(0, 3));
+    CHECK_EQ(wat(0, 0), COL(0, 7));                       /* left side wraps to cell 59 */
+    CHECK_EQ(wat(7, 0), COL(0, 7));
+    CHECK_EQ(wat(39, 0), COL(0, 3));
+    CHECK_EQ(wat(40, 0), COL(0, 3));                      /* original x = 0 */
+    CHECK_EQ(wat(359, 0), COL(0, 3));                     /* original x = 319 */
+    CHECK_EQ(wat(360, 0), COL(1, 7));                     /* right side: source x = 320 */
+    CHECK_EQ(center_diff(), 0);
+
+    /* H32 ignores the extra columns and stays 256 wide */
+    setup();
+    CHECK_EQ(mdrt_vdp_render_width(&v, 10), 256);
+    mdrt_vdp_render(&v, pic, 320);
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    int bad = 0;
+    for (int y = 0; y < 224; y++)
+        for (int x = 0; x < 256; x++)
+            if (widepic[y * 400 + x] != pic[y * 320 + x]) bad++;
+    CHECK_EQ(bad, 0);
+
+    /* the left column blank stays at the original picture's left edge */
+    setup_h40();
+    solid_tile(1, 3);
+    for (int c = 0; c < 64; c++) w16(PA + (uint32_t)c * 2, 0x0001);
+    v.s.reg[0] = 0x20;
+    mdrt_vdp_render(&v, pic, 320);
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    CHECK_EQ(at(0, 0), 63 * 2);
+    CHECK_EQ(wat(40, 0), 63 * 2);
+    CHECK_EQ(wat(8, 0), COL(0, 3));
+    CHECK_EQ(center_diff(), 0);
+
+    /* the window stays in the original 320 columns; side columns show plane A */
+    setup_h40();
+    solid_tile(1, 3);
+    solid_tile(2, 7);
+    for (int i = 0; i < 64 * 28; i++) w16(PA + (uint32_t)i * 2, 0x0001);
+    for (int i = 0; i < 64 * 28; i++) w16(WIN + (uint32_t)i * 2, 0x0002);
+    v.s.reg[17] = 0x02;                                   /* left of x = 32 */
+    mdrt_vdp_render(&v, pic, 320);
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    CHECK_EQ(wat(39, 100), COL(0, 3));
+    CHECK_EQ(wat(40, 100), COL(0, 7));
+    CHECK_EQ(wat(71, 100), COL(0, 7));
+    CHECK_EQ(wat(72, 100), COL(0, 3));
+    CHECK_EQ(center_diff(), 0);
+    v.s.reg[17] = 0; v.s.reg[18] = 0x80;                  /* window the whole line */
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    CHECK_EQ(wat(0, 100), COL(0, 3));
+    CHECK_EQ(wat(40, 100), COL(0, 7));
+    CHECK_EQ(wat(359, 100), COL(0, 7));
+    CHECK_EQ(wat(360, 100), COL(0, 3));
+    CHECK_EQ(center_diff(), 0);
+
+    /* per-cell VSRAM columns clamp to 0..19 in the side columns */
+    setup_h40();
+    solid_tile(1, 3);
+    solid_tile(2, 5);
+    for (int c = 0; c < 64; c++) { w16(PA + (uint32_t)c * 2, 0x0001); w16(PA + 128 + (uint32_t)c * 2, 0x0002); }
+    v.s.reg[11] = 4;
+    v.s.vsram[0] = 8;                                     /* column 0: row 1 */
+    v.s.vsram[38] = 0;                                    /* column 19: row 0 */
+    mdrt_vdp_render(&v, pic, 320);
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    CHECK_EQ(at(0, 0), COL(0, 5));
+    CHECK_EQ(wat(0, 0), COL(0, 5));
+    CHECK_EQ(wat(40, 0), COL(0, 5));
+    CHECK_EQ(wat(360, 0), COL(0, 3));
+    CHECK_EQ(center_diff(), 0);
+
+    /* sprites move by 40; their 20-per-line and 320-pixel limits stay, and the centre is exact */
+    setup_h40();
+    solid_tile(1, 4);
+    solid_tile(2, 6);
+    for (int i = 0; i < 21; i++) sprite(i, 50, 0x0C, i < 20 ? i + 1 : 0, (i & 1) ? 0x0002 : 0x0001, i * 16 - 16);
+    refresh_sat();
+    CHECK_EQ(center_diff(), 0);
+    setup_h40();
+    solid_tile(1, 4);
+    sprite(0, 60, 0, 1, 0x0001, -16);
+    sprite(1, 60, 0, 0, 0x0001, 330);
+    refresh_sat();
+    mdrt_vdp_render(&v, pic, 320);
+    mdrt_vdp_render_wide(&v, widepic, 400, 10);
+    CHECK_EQ(wat(24, 60), COL(0, 4));
+    CHECK_EQ(wat(370, 60), COL(0, 4));
+    CHECK_EQ(at(0, 60), 63 * 2);
+    CHECK_EQ(center_diff(), 0);
+
+    /* the beam draws wide, copies the narrow centre, and recolours both on a CRAM write */
+    setup_h40();
+    solid_tile(1, 3);
+    solid_tile(2, 7);
+    for (int c = 0; c < 64; c++) w16(PA + (uint32_t)c * 2, 0x0001);
+    w16(PA + 59 * 2, 0x0002);
+    mdrt_vdp_beam beam;
+    mdrt_vdp_beam_start_wide(&beam, &v, widepic, 400, 10);
+    mdrt_vdp_beam_set_narrow(&beam, pic, 320);
+    mdrt_vdp_beam_line(&beam);
+    CHECK_EQ(wat(0, 0), COL(0, 7));
+    CHECK_EQ(wat(40, 0), COL(0, 3));
+    CHECK_EQ(at(0, 0), COL(0, 3));
+    mdrt_vdp_beam_to(&beam, mdrt_vdp_line_start(&v, 0) + 100);
+    v.s.cram[3] = (uint16_t)COL(0, 7);
+    v.write_hook(v.write_user, 64 + 3, 1);
+    CHECK_EQ(wat(0, 0), COL(0, 7));
+    CHECK_EQ(wat(40, 0), COL(0, 7));
+    CHECK_EQ(at(0, 0), COL(0, 7));
+}
+
 int main(void)
 {
     planes_and_scroll();
     column_scroll_and_window_bug();
     window();
     sprites();
+    wide();
     return check_done("render_unit");
 }

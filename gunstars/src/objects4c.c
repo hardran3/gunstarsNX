@@ -474,7 +474,7 @@ void SpaceEvent84(uint16_t d5)
     if (!SlotFreeLast(&slot)) return;
     wr16(slot + O_TYPE, 0x520);
     wr16(slot + O_Y, (uint16_t)(d5 + 0xD9));
-    wr16(slot + O_X, 0x1C0);
+    wr16(slot + O_X, wide_right());
 }
 
 /* $049578. A $4A4 of kind $1C at the right ($138). */
@@ -604,7 +604,7 @@ static void spawn_4d4(uint16_t k)
     wr16(slot + O_TYPE, 0x4D4);
     wr16(slot + 6, k);
     wr16(slot + O_Y, 0x170);
-    wr16(slot + O_X, 0x1C0);
+    wr16(slot + O_X, wide_right());
 }
 
 /* $049780. A $4D4 of kind 52. */
@@ -2209,14 +2209,14 @@ void Space4A8(uint16_t obj)
 /* $04CC0C. Type $4AC: a beam, removed past x $240. */
 void Space4AC(uint16_t obj)
 {
-    if (!below(obj + O_X, 0x240)) wr16(obj + O_FLAGS, 0x1000);
+    if (!below(obj + O_X, (uint16_t)(wide_right() + 0x80))) wr16(obj + O_FLAGS, 0x1000);
 }
 
 /* $04CC1E. Type $514: a falling flame drifting right; removed past x $1E0 or y $160. */
 void Space514(uint16_t obj)
 {
     add32(obj + O_X, 0x8000);
-    if (below(obj + O_X, 0x1E0)) {
+    if (below(obj + O_X, (uint16_t)(wide_right() + 0x20))) {
         add16(obj + O_Y, 1);
         if (below(obj + O_Y, 0x160)) return;
     }
@@ -2263,7 +2263,7 @@ void Space51C(uint16_t obj)
 {
     if (!bit8(v_gameFrames + 1, 0)) {
         add16(obj + O_X, 1);
-        if (!below(obj + O_X, 0x1C0)) {
+        if (!below(obj + O_X, wide_right())) {
             wr16(obj + O_FLAGS, 0x1000);
             return;
         }
@@ -2377,11 +2377,11 @@ void Space4B4Rock(uint16_t obj, uint16_t slot)
     uint32_t v = rom32(0x04CFD8 + (uint32_t)(d0 << 2));
     if (rd16(obj + 0x4C) & 0x8000) {
         wr32(slot + 0x18, v);
-        wr16(slot + O_X, 0x80);
+        wr16(slot + O_X, wide_left());
         return;
     }
     wr32(slot + 0x18, 0u - v);
-    wr16(slot + O_X, 0x1C0);
+    wr16(slot + O_X, wide_right());
 }
 
 /* $04CEE2. Type $4B4: for +$48 frames, rocks every so often (by the difficulty's step); with
@@ -2407,7 +2407,7 @@ void Space4B4(uint16_t obj)
     if (!SlotFree4(&slot, &t)) return;
     wr16(slot + O_TYPE, 0x4D4);
     wr16(slot + 6, 0x2C);
-    wr16(slot + O_X, 0x80);
+    wr16(slot + O_X, wide_left());
     wr16(slot + O_Y, 0x80);
     wr16(slot + 0x58, 0xFFE8);
     wr16(slot + 0x5A, 0);
@@ -2684,7 +2684,7 @@ static void flier_enter(uint16_t obj, uint16_t y)
 {
     next(obj, 4);
     wr16(obj + O_Y, y);
-    wr16(obj + O_X, 0x1C0);
+    wr16(obj + O_X, wide_right());
     wr16(obj + 0x56, 0x100);
 }
 
@@ -2779,7 +2779,7 @@ void Space4C4Step18(uint16_t obj)
 void Space4C4Step34(uint16_t obj)
 {
     next(obj, 4);
-    wr16(obj + O_X, 0x1C0);
+    wr16(obj + O_X, wide_right());
     wr16(obj + O_Y, 0xE8);
     wr16(obj + 0x56, 0x100);
 }
@@ -2788,7 +2788,7 @@ void Space4C4Step34(uint16_t obj)
 void Space4C4Step44(uint16_t obj)
 {
     next(obj, 4);
-    wr16(obj + O_X, 0x1C0);
+    wr16(obj + O_X, wide_right());
     wr16(obj + O_Y, 0x118);
     wr16(obj + 0x56, 0x100);
 }
@@ -2842,7 +2842,7 @@ void Space4C4Step54(uint16_t obj)
 {
     next(obj, 4);
     wr16(obj + O_Y, 0x100);
-    wr16(obj + O_X, 0x1C0);
+    wr16(obj + O_X, wide_right());
     wr16(obj + 0x56, 0x100);
 }
 
@@ -3440,7 +3440,7 @@ static void carry_start(uint16_t obj, uint16_t item)
     wr32(item + 0x18, 0xFFFF8000);
     wr32(item + 0x1C, 0);
     wr16(obj + O_Y, 0x100);
-    wr16(obj + O_X, 0x1C0);
+    wr16(obj + O_X, wide_right());
     wr16(obj + 0x48, 0x120);
     wr16(obj + 0x4A, 0x100);
     wr16(obj + 0x4C, 0x200);
@@ -3567,7 +3567,7 @@ void SnakeStart(uint16_t obj)
 {
     next(obj, 8);
     wr16(obj + 0x4E, 0x140);
-    wr16(obj + O_X, 0x80);
+    wr16(obj + O_X, wide_left());
     wr16(obj + O_Y, 0x100);
     wr32(obj + 0x18, 0x10000);
     uint32_t a0 = 0x04C57C;
@@ -3659,7 +3659,7 @@ void SnakeHead(uint16_t obj)
 /* $049E18. The head turning away left; removed left of $60. */
 void SnakeLeave(uint16_t obj)
 {
-    if (below(obj + O_X, 0x60)) {
+    if (below(obj + O_X, (uint16_t)(wide_left() - 0x20))) {
         wr16(obj + O_FLAGS, 0x1000);
         return;
     }
@@ -3770,7 +3770,7 @@ void Space520(uint16_t obj)
         wr16(obj + 0x4C, 0);
         return;
     }
-    if (below(obj + O_X, 0x80)) {
+    if (below(obj + O_X, wide_left())) {
         remove_obj(obj);
         return;
     }
@@ -3982,14 +3982,14 @@ void Fire55C(uint16_t obj)
     uint32_t d7;
     if (!rd16(obj + 0x48)) {
         add32(obj + O_X, (uint32_t)-0x10000);
-        if (below(obj + O_X, 0x80)) {
+        if (below(obj + O_X, wide_left())) {
             remove_obj(obj);
             return;
         }
         d7 = 0x4000;
     } else {
         add32(obj + O_X, 0x10000);
-        if (!below(obj + O_X, 0x1C0)) {
+        if (!below(obj + O_X, wide_right())) {
             remove_obj(obj);
             return;
         }
@@ -4745,13 +4745,13 @@ void Boss548Dash(uint16_t obj)
     uint16_t d0 = rd16(a0 + O_X);
     if (!bit8(obj + 0x18, 7)) {
         wr32(BOSS6_MOVE, 0xFFFC0000);
-        if (below(obj + O_X, 0x1B8) && !((uint16_t)(d0 - rd16(obj + O_X)) & 0x8000)) {
+        if (below(obj + O_X, wide_right_in(8)) && !((uint16_t)(d0 - rd16(obj + O_X)) & 0x8000)) {
             skid_dust(obj, 0xFFFE0000);
             return;
         }
     } else {
         wr32(BOSS6_MOVE, 0x40000);
-        if (!below(obj + O_X, 0x88) && ((uint16_t)(d0 - rd16(obj + O_X)) & 0x8000)) {
+        if (!below(obj + O_X, wide_left_in(8)) && ((uint16_t)(d0 - rd16(obj + O_X)) & 0x8000)) {
             skid_dust(obj, 0x20000);
             return;
         }
@@ -4943,8 +4943,8 @@ void Boss548Run(uint16_t obj)
         wr16(obj + O_VITALITY, 0);
     } else {
         if (!bit8(obj + 0x5C, 2)) {
-            if (below(obj + O_X, 0x88)) wr16(obj + O_X, 0x8A);
-            else if (!below(obj + O_X, 0x1B8)) wr16(obj + O_X, 0x1B6);
+            if (below(obj + O_X, wide_left_in(8))) wr16(obj + O_X, (uint16_t)(wide_left_in(8) + 2));
+            else if (!below(obj + O_X, wide_right_in(8))) wr16(obj + O_X, (uint16_t)(wide_right_in(8) - 2));
         }
         if (bit8(obj + 0x22, 5) && !bit8(obj + 0x5C, 1)
             && (!rd16(obj + 0x58) || (rd16(obj + 0x58) & 0x8000))) {

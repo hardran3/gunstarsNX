@@ -108,14 +108,14 @@ int BrawlerFall(uint16_t obj)
 void BrawlerWalls(uint16_t obj)
 {
     wr8(obj + 0x50, rd8(obj + 0x50) & 0xF9);
-    if ((int16_t)(rd16(obj + O_X) - 0xA0) < 0) {
+    if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x20)) < 0) {
         set8(obj + 0x50, 2);
-        if (!bit8(obj + 0x50, 3)) wr16(obj + O_X, 0xA1);
+        if (!bit8(obj + 0x50, 3)) wr16(obj + O_X, (uint16_t)(wide_left_in(0x20) + 1));
         return;
     }
-    if ((int16_t)(rd16(obj + O_X) - 0x1A0) < 0) return;
+    if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x20)) < 0) return;
     set8(obj + 0x50, 1);
-    if (!bit8(obj + 0x50, 3)) wr16(obj + O_X, 0x1A1);
+    if (!bit8(obj + 0x50, 3)) wr16(obj + O_X, (uint16_t)(wide_right_in(0x20) + 1));
 }
 
 /* $047E9A. Hit (+$22 bit 5) by a blow (+$23 bit 4), unless already knocked: knocked up and

@@ -345,7 +345,7 @@ void CarrierStart(uint16_t obj)
 {
     wr16(obj + 0x4C, rd16(obj + 6) & 4);
     wr16(obj + 6, rd16(obj + 6) & 0x8000);
-    if (!rd16(obj + 6)) wr16(obj + O_X, 0x80);
+    if (!rd16(obj + 6)) wr16(obj + O_X, wide_left());
     wr16(obj + O_FLAGS, 0xEF00);
     wr8(obj + 0x21, 0xAC);
     wr32(obj + 0x28, 0xF808F808);

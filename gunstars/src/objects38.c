@@ -411,7 +411,7 @@ void Weight(uint16_t obj)
 /* $03F564 */
 void Creeper(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x90) >= 0 || (rd16(v_gameFrames) & 0x3F)) return;
+    if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x10)) >= 0 || (rd16(v_gameFrames) & 0x3F)) return;
     wr16(obj + O_X, (uint16_t)(rd16(obj + O_X) + 1));
 }
 
@@ -542,7 +542,7 @@ static void furnace_soldier(void)
     if (!SlotFreeBelowCE(&slot, &t)) return;
     wr16(slot + O_TYPE, 0x48);
     wr16(slot + 0x06, 0);
-    wr16(slot + O_X, (rd16(v_gameFrames) & 0xC0) ? 0x1C0 : 0x80);
+    wr16(slot + O_X, (rd16(v_gameFrames) & 0xC0) ? wide_right() : wide_left());
 }
 
 /* $03AB3C: the boss's own only */
@@ -617,9 +617,9 @@ void FurnaceStart(uint16_t obj)
 /* $03A616: gone off the left ($60); its count out (past $A0): opening */
 void FurnaceWait(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x60) < 0) { wr16(obj + O_FLAGS, 0x1000); return; }
+    if ((int16_t)(rd16(obj + O_X) - (uint16_t)(wide_left() - 0x20)) < 0) { wr16(obj + O_FLAGS, 0x1000); return; }
     wr16(obj + 0x48, (uint16_t)(rd16(obj + 0x48) - 1));
-    if ((int16_t)rd16(obj + 0x48) >= 0 || (int16_t)(rd16(obj + O_X) - 0xA0) < 0) {
+    if ((int16_t)rd16(obj + 0x48) >= 0 || (int16_t)(rd16(obj + O_X) - wide_left_in(0x20)) < 0) {
         furnace_draw(obj);
         return;
     }
@@ -645,7 +645,7 @@ void FurnaceOpen(uint16_t obj)
 /* $03A644 */
 void FurnaceOpenOn(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x60) < 0) { wr16(obj + O_FLAGS, 0x1000); return; }
+    if ((int16_t)(rd16(obj + O_X) - (uint16_t)(wide_left() - 0x20)) < 0) { wr16(obj + O_FLAGS, 0x1000); return; }
     FurnaceOpen(obj);
 }
 
@@ -675,7 +675,7 @@ void FurnaceBreathe(uint16_t obj)
 /* $03A67E */
 void FurnaceBreatheOn(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x60) < 0) { wr16(obj + O_FLAGS, 0x1000); return; }
+    if ((int16_t)(rd16(obj + O_X) - (uint16_t)(wide_left() - 0x20)) < 0) { wr16(obj + O_FLAGS, 0x1000); return; }
     FurnaceBreathe(obj);
 }
 
@@ -691,7 +691,7 @@ void FurnaceBeaten(uint16_t obj)
         furnace_rubble((uint16_t)(rom16(0x03AA0A + (uint32_t)(int16_t)rd16(obj + 0x06)) - 0x208));
         return;
     }
-    wr16(obj + O_X, bit8(v_gameFrames + 1, 0) ? rd16(obj + 0x5C) : 0x40);
+    wr16(obj + O_X, bit8(v_gameFrames + 1, 0) ? rd16(obj + 0x5C) : (uint16_t)(wide_left() - 0x40));
     furnace_draw(obj);
     DebrisEmit(obj);
 }
@@ -769,10 +769,10 @@ void FurnaceBossRoll(uint16_t obj)
     if (!stop) {
         if (!rd16(obj + 0x4A)) {
             if ((int32_t)(rd32(obj + 0x18) - 0xFFFE0000u) >= 0) wr32(obj + 0x18, rd32(obj + 0x18) - 0x1000);
-            stop = (int16_t)(rd16(obj + O_X) - 0xE0) < 0;
+            stop = (int16_t)(rd16(obj + O_X) - wide_left_in(0x60)) < 0;
         } else {
             if ((int32_t)(rd32(obj + 0x18) - 0x20000) < 0) wr32(obj + 0x18, rd32(obj + 0x18) + 0x1000);
-            stop = (int16_t)(rd16(obj + O_X) - 0x190) >= 0;
+            stop = (int16_t)(rd16(obj + O_X) - wide_right_in(0x30)) >= 0;
         }
     }
     if (stop) {
@@ -877,7 +877,7 @@ static void clawer_aim(uint16_t obj)
         return;
     }
     if ((int16_t)(px - rd16(0xC9F0)) < 0) {
-        if ((int16_t)(rd16(obj + O_X) - 0x80) < 0) return;
+        if ((int16_t)(rd16(obj + O_X) - wide_left()) < 0) return;
         wr32(obj + 0x18, 0xFFFF4000);
         clawer_claws_flip(1);
     } else if ((int16_t)(px - rd16(0xCA50)) >= 0) {
@@ -1157,7 +1157,7 @@ void ClawerArrive(uint16_t obj)
     wr16(0x80C2, 0x10);
     wr16(0x80D6, 0xC980);
     wr16(obj + 0x50, 0xC980);
-    wr16(obj + O_X, 0x220);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x60));
     wr16(obj + O_Y, 0xC0);
     clawer_parts(obj);
     clawer_boxes(obj);

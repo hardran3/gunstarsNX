@@ -94,6 +94,14 @@ mdrt_fm *mdrt_get_fm(mdrt *m);                  /* (its core and model: mdrt_fm_
  * -1 when the build has no such core (nothing changed). The player's choice in the SDL2 menu. */
 int mdrt_set_fm(mdrt *m, const char *core, int model);
 
+/* Widescreen (H40 only): extra_columns (0 to MDRT_VDP_MAX_EXTRA, 10 for 400x224) columns each
+ * side, with the original 320-pixel picture at x + extra_columns * 4. Off by default. The VDP's
+ * state, HV timing, saves, traces and netplay stay at 320; the picture and present callback get
+ * the wide width and pitch. Call between frames (or before the first): a frame already under way
+ * keeps its width. Returns 0, or -1 for a value out of range or out of memory. */
+int mdrt_set_wide(mdrt *m, int extra_columns);
+int mdrt_wide(const mdrt *m);
+
 /* the master clock in Hz, the frame's length in master clocks (896040 NTSC, 1070460 PAL) and
  * frames completed */
 uint32_t mdrt_master_clock(const mdrt *m);

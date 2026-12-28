@@ -373,7 +373,7 @@ void DiceSerpentRush(uint16_t obj)
     wr16(obj + 0x56, rd16(obj + 0x56) & 0x1F0);
     serpent_move(obj);
     add16(obj + O_X, 1);
-    if (below16(obj + O_X, 0x1B0)) return;
+    if (below16(obj + O_X, wide_right_in(0x10))) return;
     add16(obj + O_STATE, 4);
     wr16(obj + 0x56, 0);
 }
@@ -399,7 +399,7 @@ void DiceSerpentFall(uint16_t obj)
         wr16(obj + 0x52, rd16(0xA20C) ^ 0xE);
     }
     serpent_move(obj);
-    if (below16(obj + O_X, 0x80)) wr16(obj + O_STATE, 8);
+    if (below16(obj + O_X, wide_left())) wr16(obj + O_STATE, 8);
 }
 
 /* $0425DC. Rising (y - 1 every 4 frames), curling $10 a frame; each full turn counts +$50 down:
@@ -420,7 +420,7 @@ void DiceSerpentRise(uint16_t obj)
  * $60-$13F): the screen shaken, sound $A6, roaming again turned up */
 void DiceSerpentCharge(uint16_t obj)
 {
-    if (below16(obj + O_X, 0x80) || !below16(obj + O_X, 0x1C0) || below16(obj + O_Y, 0x60)
+    if (below16(obj + O_X, wide_left()) || !below16(obj + O_X, wide_right()) || below16(obj + O_Y, 0x60)
         || !below16(obj + O_Y, 0x140)) {
         wr16(v_shakeSprites, 0x10);
         QueueSound(0xA6);
@@ -708,14 +708,14 @@ static void ball_bounce(uint16_t obj)
     }
     if (bit8(obj + 0x18, 7)) {
         if ((touch & 0x04) || (touch & 0x40)) { wr16(obj + 0x18, 1); return; }
-        if (!below16(obj + O_X, 0x90)) return;
-        wr16(obj + O_X, 0x90);
+        if (!below16(obj + O_X, wide_left_in(0x10))) return;
+        wr16(obj + O_X, wide_left_in(0x10));
         wr16(obj + 0x18, 1);
         return;
     }
     if ((touch & 0x08) || (touch & 0x80)) { wr16(obj + 0x18, 0xFFFF); return; }
-    if (below16(obj + O_X, 0x1B0)) return;
-    wr16(obj + O_X, 0x1B0);
+    if (below16(obj + O_X, wide_right_in(0x10))) return;
+    wr16(obj + O_X, wide_right_in(0x10));
     wr16(obj + 0x18, 0xFFFF);
 }
 
@@ -928,14 +928,14 @@ static void giant_collide(uint16_t a0, uint8_t kind)
 static void giant_walls(uint16_t obj)
 {
     if (bit8(obj + 0x18, 7)) {
-        if (!below16(obj + O_X, 0x90)) return;
+        if (!below16(obj + O_X, wide_left_in(0x10))) return;
         wr32(obj + 0x18, 0);
-        wr16(obj + O_X, 0x90);
+        wr16(obj + O_X, wide_left_in(0x10));
         return;
     }
-    if (below16(obj + O_X, 0x1B0)) return;
+    if (below16(obj + O_X, wide_right_in(0x10))) return;
     wr32(obj + 0x18, 0);
-    wr16(obj + O_X, 0x1B0);
+    wr16(obj + O_X, wide_right_in(0x10));
 }
 
 /* $043BFC. The screen shaken, the body lowered, the 14 members made puffs ($100, $563EE) */
@@ -3578,8 +3578,8 @@ void DiceMaw(uint16_t obj)
 static void maw_ball_walls(uint16_t obj)
 {
     if (!bit8(obj + 0x18, 7)) {
-        if (below16(obj + O_X, 0x1A8)) return;
-    } else if (!below16(obj + O_X, 0x98)) {
+        if (below16(obj + O_X, wide_right_in(0x18))) return;
+    } else if (!below16(obj + O_X, wide_left_in(0x18))) {
         return;
     }
     wr32(obj + 0x18, ~rd32(obj + 0x18));
@@ -3803,7 +3803,7 @@ void DiceBrawlerStart(uint16_t obj)
     wr16(obj + O_FLAGS, 0x8C00);
     wr8(obj + 0x50, 8);
     wr16(obj + O_VITALITY, 0xFFFF);
-    wr16(obj + O_X, 0x1E0);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x20));
     wr16(obj + O_Y, 0x100);
     wr16(obj + 0x26, 5);
     wr32(obj + 0x2C, 0xFC04F010);
@@ -3816,7 +3816,7 @@ void DiceBrawlerWait(uint16_t obj)
     if (rd16(0x80C2)) return;
     add16(obj + O_STATE, 4);
     wr16(obj + 0x5E, 0x40);
-    wr16(obj + O_X, 0x1B0);
+    wr16(obj + O_X, wide_right_in(0x10));
     wr32(obj + 0x18, 0xFFFAC000);
     wr32(obj + 0x48, 0x048014);
     BrawlerAnimStart(obj);
@@ -4155,7 +4155,7 @@ void DiceBrawlerBeaten(uint16_t obj)
         return;
     }
     if (bit8(v_gameFrames + 1, 0)) {
-        wr16(obj + O_X, 0x220);
+        wr16(obj + O_X, (uint16_t)(wide_right() + 0x60));
         BrawlerPuff(obj);
         return;
     }
@@ -4539,8 +4539,8 @@ void DiceSpring(uint16_t obj)
     if (room_player_gone(obj)) return;
     add16(obj + 0x5C, 1);
     spring_colours();
-    if (below16(obj + O_X, 0xB0)) wr16(obj + O_X, 0xB2);
-    if (!below16(obj + O_X, 0x190)) wr16(obj + O_X, 0x18E);
+    if (below16(obj + O_X, wide_left_in(0x30))) wr16(obj + O_X, (uint16_t)(wide_left_in(0x30) + 2));
+    if (!below16(obj + O_X, wide_right_in(0x30))) wr16(obj + O_X, (uint16_t)(wide_right_in(0x30) - 2));
     uint32_t src = 0;
     if (!neg16(rd16(obj + 0x5A))) {
         wr16(obj + 0x5A, (uint16_t)(rd16(obj + 0x5A) - 1));
@@ -4641,7 +4641,7 @@ void SpringPodWait(uint16_t obj)
         return;
     }
     if (below16(obj + 0x48, 0x18)) {
-        if (!bit8(v_gameFrames + 1, 0)) wr16(obj + O_X, 0x200);
+        if (!bit8(v_gameFrames + 1, 0)) wr16(obj + O_X, (uint16_t)(wide_right() + 0x40));
         else wr16(obj + O_X, rd16(obj + 0x4A));
     }
     pod_flames(obj);
@@ -4696,8 +4696,8 @@ void CaptainWisp(uint16_t obj)
     uint16_t a = rd16(v_randomSeed) & 0x7E;
     if (below16(obj + O_Y, 0x90)) a = (uint16_t)(a + 0x40);
     else if (!below16(obj + O_Y, 0xC0)) a = (uint16_t)(a + 0x140);
-    else if (below16(obj + O_X, 0x80)) a = (uint16_t)(a + 0x1C0);
-    else if (!below16(obj + O_X, 0x1C0)) a = (uint16_t)(a + 0xC0);
+    else if (below16(obj + O_X, wide_left())) a = (uint16_t)(a + 0x1C0);
+    else if (!below16(obj + O_X, wide_right())) a = (uint16_t)(a + 0xC0);
     else {
         if (!count_out(obj + 0x48)) return;
         a = rd16(v_randomSeed);
@@ -4832,7 +4832,7 @@ static void quake_soldiers(uint16_t obj)
     uint16_t a0 = 0xCC80, t;
     if (!SlotFreeBelowCE(&a0, &t)) return;
     wr16(a0 + O_TYPE, 0x48);
-    wr16(a0 + O_X, 0x1C0);
+    wr16(a0 + O_X, wide_right());
     wr16(a0 + 0x06, 0x88);
     wr16(obj + 0x5C, (uint16_t)((rd16(v_randomSeed) & 0x3F) + 0x40));
 }
@@ -4854,7 +4854,7 @@ static void quake_riders(uint16_t obj)
     uint16_t a0;
     if (!SlotFreeLow(&a0)) return;
     wr16(a0 + O_TYPE, 0x144);
-    wr16(a0 + O_X, 0x1C0);
+    wr16(a0 + O_X, wide_right());
     wr16(a0 + O_Y, 0x100);
     wr16(a0 + 0x06, kind);
 }
@@ -4983,8 +4983,8 @@ void SpaceBouncer(uint16_t obj)
         return;
     }
     int bounce;
-    if (bit8(obj + 0x18, 7)) bounce = below16(obj + O_X, 0x8C);
-    else bounce = !below16(obj + O_X, 0x1B4);
+    if (bit8(obj + 0x18, 7)) bounce = below16(obj + O_X, wide_left_in(0xC));
+    else bounce = !below16(obj + O_X, wide_right_in(0xC));
     if (bounce) {
         wr16(obj + 0x18, (uint16_t)-rd16(obj + 0x18));
         wr16(obj + 0x48, (uint16_t)(rd16(obj + 0x48) - 1));
@@ -5971,7 +5971,7 @@ void SevenSpaceFly(uint16_t obj)
         wr32(obj + 0x1C, 0);
         seven_layer(0, 0);
     }
-    if (!below16(obj + O_X, 0x3C0)) {
+    if (!below16(obj + O_X, (uint16_t)(wide_right() + 0x200))) {
         add16(obj + O_STATE, 4);
         wr32(obj + 0x18, 0);
         wr32(obj + 0x1C, 0);
@@ -5988,7 +5988,7 @@ void SevenSpaceReturn(uint16_t obj)
 {
     if (rd16(0x80C2)) return;
     add16(obj + O_STATE, 4);
-    wr16(obj + O_X, 0x1E0);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x20));
     wr16(obj + O_Y, 0x100);
     wr32(obj + 0x18, 0xFFFE8000);
     wr16(obj + 0x56, 0);
@@ -5998,7 +5998,7 @@ void SevenSpaceReturn(uint16_t obj)
 /* $04D8A6. Stopping at x $1A0, $20 frames */
 void SevenSpaceArrive(uint16_t obj)
 {
-    if (below16(obj + O_X, 0x1A0)) {
+    if (below16(obj + O_X, wide_right_in(0x20))) {
         add16(obj + O_STATE, 4);
         wr16(0x804E, 0x20);
         wr32(obj + 0x18, 0);
@@ -6042,7 +6042,7 @@ void SevenSpaceBeaten(uint16_t obj)
 void SevenSpaceFalls(uint16_t obj)
 {
     BlastSound8();
-    if (below16(obj + O_X, 0x40) || !below16(obj + O_Y, 0x1A0)) {
+    if (below16(obj + O_X, (uint16_t)(wide_left() - 0x40)) || !below16(obj + O_Y, 0x1A0)) {
         add16(obj + O_STATE, 4);
         wr16(0x8048, 0x80);
         wr32(obj + 0x18, 0);
@@ -6088,8 +6088,8 @@ void SevenSpace(uint16_t obj)
         wr32(obj + 0x1C, 0);
     }
     if (bit8(0x8050, 2)) {
-        if (!below16(obj + O_X, 0x1B0)) wr16(obj + O_X, 0x1AE);
-        else if (below16(obj + O_X, 0x90)) wr16(obj + O_X, 0x92);
+        if (!below16(obj + O_X, wide_right_in(0x10))) wr16(obj + O_X, (uint16_t)(wide_right_in(0x10) - 2));
+        else if (below16(obj + O_X, wide_left_in(0x10))) wr16(obj + O_X, (uint16_t)(wide_left_in(0x10) + 2));
         if (!below16(obj + O_Y, 0x150)) wr16(obj + O_Y, 0x14E);
         else if (below16(obj + O_Y, 0xA0)) wr16(obj + O_Y, 0xA2);
     }
@@ -6144,7 +6144,7 @@ void SevenSpaceShard(uint16_t obj)
         QueueSound(0xCE);
         return;
     }
-    if (!below16(obj + O_X, 0x1C0) || below16(obj + O_X, 0x80)) wr16(obj + O_FLAGS, 0x1000);
+    if (!below16(obj + O_X, wide_right()) || below16(obj + O_X, wide_left())) wr16(obj + O_FLAGS, 0x1000);
     add32(obj + 0x1C, (uint32_t)(int32_t)(int16_t)rd16(obj + 0x48));
     add32(obj + 0x18, (uint32_t)(int32_t)(int16_t)rd16(obj + 0x4A));
 }

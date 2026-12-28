@@ -627,21 +627,24 @@ void PlayerLimitsY(uint16_t obj)
     set8(obj + P_HITS, 1);
 }
 
-/* $012BB4. x within v_limitLeft and v_limitRight (walls, attributes $14, $10). */
+/* $012BB4. x within v_limitLeft and v_limitRight (walls, attributes $14, $10). Wide gameplay
+ * moves each limit 40 pixels outward. */
 void PlayerLimitsX(uint16_t obj)
 {
     if (!bit8(obj + P_LIMITS, 1)) return;
     int16_t x = (int16_t)rd16(obj + O_X);
-    if (x <= (int16_t)rd16(v_limitLeft)) {
+    int16_t left = (int16_t)rd16(v_limitLeft), right = (int16_t)rd16(v_limitRight);
+    if (game_wide) { left -= GAME_WIDE_PAD; right += GAME_WIDE_PAD; }
+    if (x <= left) {
         wr16(obj + P_WALL, 0x14);
-        wr16(obj + O_X, rd16(v_limitLeft));
+        wr16(obj + O_X, (uint16_t)left);
         wr16(obj + P_X_FRAC, 0);
         set8(obj + P_HITS, 2);
         return;
     }
-    if (x < (int16_t)rd16(v_limitRight)) return;
+    if (x < right) return;
     wr16(obj + P_WALL, 0x10);
-    wr16(obj + O_X, rd16(v_limitRight));
+    wr16(obj + O_X, (uint16_t)right);
     wr16(obj + P_X_FRAC, 0);
     set8(obj + P_HITS, 3);
 }

@@ -53,7 +53,7 @@ void FollowerStart(uint16_t obj)
     wr16(obj + 0x0C, 0);
     wr8(obj + 0x20, 0x80);
     wr16(obj + O_Y, 0x13F);
-    wr16(obj + O_X, 0x60);
+    wr16(obj + O_X, (uint16_t)(wide_left() - 0x20));
 }
 
 /* $0356B6. Speeding toward its place ($2000 a frame, at most $22000). */
@@ -498,7 +498,7 @@ void MastEnd(uint16_t obj)
     wr16(obj + 0x48, (uint16_t)(rd16(obj + 0x48) - 1));
     if (!(rd16(obj + 0x48) & 0x8000)) return;
     wr16(obj + O_TYPE, 0x2C0);
-    wr16(obj + O_X, 0x200);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x40));
     wr16(obj + O_Y, 0x80);
     wr16(obj + O_STATE, 0);
     wr16(obj + 0x56, 0);
@@ -596,7 +596,7 @@ void HoverBossWait(uint16_t obj)
     wr16(obj + 0x4C, 0);
     wr16(obj + 0xDA, 0x20);
     wr16(obj + 0x0E, 1);
-    wr16(obj + O_X, 0x1E0);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x20));
     wr16(obj + O_Y, 0xC0);
     wr16(obj + 0x4A, 0xE0);
     wr16(obj + 0x50, 0);
@@ -744,7 +744,7 @@ void HoverBossBeaten(uint16_t obj)
         return;
     }
     if (!bit8(v_gameFrames + 1, 0)) {
-        wr16(obj + O_X, 0x240);
+        wr16(obj + O_X, (uint16_t)(wide_right() + 0x80));
     } else {
         wr16(obj + O_X, rd16(obj + 0x52));
         uint16_t y = rd16(obj + 0x54);
@@ -1343,7 +1343,7 @@ void WagonNext(void)
     if (!SlotFreeLow(&slot)) return;
     wr16(slot + O_TYPE, 0x1F0);
     wr16(slot + 0x06, 0x8004);
-    wr16(slot + O_X, 0x1C0);
+    wr16(slot + O_X, wide_right());
     wr16(slot + O_Y, 0x110);
 }
 
@@ -2199,11 +2199,11 @@ static void wall_drift(uint16_t obj)
     if (!(rd16(obj + 0x50) & 0x1F)) wr16(obj + 0x52, (uint16_t)(rd16(v_randomSeed) & 1));
     uint32_t vx = rd32(obj + 0x18);
     if (rd16(obj + 0x52)) {
-        if ((int16_t)(rd16(obj + O_X) - 0x80) < 0) { wr32(obj + 0x18, 0x40000); return; }
+        if ((int16_t)(rd16(obj + O_X) - wide_left()) < 0) { wr32(obj + 0x18, 0x40000); return; }
         if ((vx & 0x80000000u) && (int32_t)(vx - 0xFFFE0000u) < 0) return;
         wr32(obj + 0x18, vx - 0x2000);
     } else {
-        if ((int16_t)(rd16(obj + O_X) - 0x1C0) >= 0) { wr32(obj + 0x18, 0xFFFC0000); return; }
+        if ((int16_t)(rd16(obj + O_X) - wide_right()) >= 0) { wr32(obj + 0x18, 0xFFFC0000); return; }
         if (!(vx & 0x80000000u) && (int32_t)(vx - 0x20000) >= 0) return;
         wr32(obj + 0x18, vx + 0x2000);
     }
@@ -2367,7 +2367,7 @@ void WallTrooperBurnDown(uint16_t obj)
 /* $033D2C: away to the left; gone past $80 */
 void WallTrooperLeave(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x80) < 0) {
+    if ((int16_t)(rd16(obj + O_X) - wide_left()) < 0) {
         wr16(obj + O_FLAGS, 0x1000);
         wr16((uint16_t)reg_a6 + O_FLAGS, 0x1000);
         return;
@@ -2761,13 +2761,13 @@ static void walker_edge(uint16_t obj)
         uint16_t px = rd16((uint16_t)rd32(0xCBAE) + O_X);
         if (!rd16(obj + 0x52)) {
             d2 = (uint16_t)~d2;
-            if ((int16_t)(rd16(obj + O_X) - 0x1A0) >= 0) { wr16(obj + O_STATE, 0x18); return; }
+            if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x20)) >= 0) { wr16(obj + O_STATE, 0x18); return; }
             uint16_t dx = (uint16_t)(px - rd16(obj + O_X));
             if ((int16_t)dx >= 0 || (int16_t)(dx - d2) >= 0) return;
             wr16(obj + O_STATE, 0x18);
             return;
         }
-        if ((int16_t)(rd16(obj + O_X) - 0x80) < 0) { wr16(obj + O_STATE, 0x1C); return; }
+        if ((int16_t)(rd16(obj + O_X) - wide_left()) < 0) { wr16(obj + O_STATE, 0x1C); return; }
         uint16_t dx = (uint16_t)(px - rd16(obj + O_X));
         if ((int16_t)dx < 0 || (int16_t)(dx - d2) < 0) return;
         wr16(obj + O_STATE, 0x1C);
@@ -2775,12 +2775,12 @@ static void walker_edge(uint16_t obj)
     }
     if (rd16(obj + O_STATE) != 0x14) return;
     if (!rd16(obj + 0x52)) {
-        if ((int16_t)(rd16(obj + O_X) - 0x180) < 0) return;
+        if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x40)) < 0) return;
         if (!d2) { walker_curl(obj); return; }
         wr16(obj + O_STATE, 0x18);
         return;
     }
-    if ((int16_t)(rd16(obj + O_X) - 0xA0) >= 0) return;
+    if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x20)) >= 0) return;
     if (!d2) { walker_curl(obj); return; }
     wr16(obj + O_STATE, 0x1C);
 }

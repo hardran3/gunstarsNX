@@ -1028,7 +1028,7 @@ void Boss380Intro(uint16_t obj)
     wr16(a + O_FLAGS, 0xED00);
     wr16(a + 0x0E, 0x2B00);
     wr32(a + 0x08, 0x0E022C);
-    wr16(a + O_X, 0x220);
+    wr16(a + O_X, (uint16_t)(wide_right() + 0x60));
     wr16(a + O_Y, 0x141);
     wr8(a + 0x20, 0x70);
 }
@@ -1237,7 +1237,7 @@ void Boss380DefeatTalk(uint16_t obj)
  * $C980), the scene's signal, the effects cleared; else when the counter runs out a hop right. */
 void Boss380DefeatLeave(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x1E0) >= 0) {
+    if ((int16_t)(rd16(obj + O_X) - (uint16_t)(wide_right() + 0x20)) >= 0) {
         clr8(v_cameraHold, 7);
         wr16(obj + O_FLAGS, 0x1000);
         wr16(0xC980 + O_TYPE, 0x614);
@@ -1408,12 +1408,12 @@ void Boss380Think(uint16_t obj)
     if (!bit8(obj + 0x57, 1)) {
         clr8(obj + 0x57, 2);
         clr8(obj + 0x57, 3);
-        if ((int16_t)(rd16(obj + O_X) - 0x94) < 0) {
+        if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x14)) < 0) {
             set8(obj + 0x57, 3);
-            if ((int16_t)(rd16(obj + O_X) - 0x90) < 0) wr16(obj + O_X, 0x92);
-        } else if ((int16_t)(rd16(obj + O_X) - 0x1AC) >= 0) {
+            if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x10)) < 0) wr16(obj + O_X, (uint16_t)(wide_left_in(0x10) + 2));
+        } else if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x14)) >= 0) {
             set8(obj + 0x57, 2);
-            if ((int16_t)(rd16(obj + O_X) - 0x1B0) >= 0) wr16(obj + O_X, 0x1AE);
+            if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x10)) >= 0) wr16(obj + O_X, (uint16_t)(wide_right_in(0x10) - 2));
         }
         if ((int16_t)(rd16(obj + O_Y) - 0x140) >= 0) wr16(obj + O_Y, 0x13F);
     }

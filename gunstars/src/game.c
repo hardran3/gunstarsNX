@@ -3,6 +3,8 @@
  * its own sub-state in v_modeState. */
 #include "game.h"
 
+int game_wide = 0;
+
 #define MODE_TABLE 0x000CE2u
 #define STAGE_START_TABLE 0x00390Eu      /* word offsets, one per stage (v_stage4 / 2) */
 #define STAGE_FRAME_TABLE 0x003934u

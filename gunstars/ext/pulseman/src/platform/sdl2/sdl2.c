@@ -186,6 +186,10 @@ static const char *const turbo_rate_label[6] = { "5/s", "8/s", "10/s", "12/s", "
 static const char *const scale_name[3] = { "sharp", "integer", "fit" };
 static const char *const aspect_name[2] = { "square", "4:3" };
 static const char *const aspect_label[2] = { "square", "4:3" };
+#ifdef __SWITCH__
+static const char *const widescreen_name[2] = { "off", "16:9" };
+static const char *const widescreen_label[2] = { "Off", "16:9" };
+#endif
 static const char *const off_on[2] = { "off", "on" };
 /* the colours' levels (mdrt_vdp_rgb's curves), and the looks (mdrt/look.h) */
 static const char *const colours_name[3] = { "standard", "full", "console" };
@@ -212,15 +216,16 @@ static const char *const net_role_label[3] = { "host", "join", "both connect" };
 #define ROM_MAX (16u << 20)                               /* (no cartridge is larger) */
 
 enum { SECTIONS = 16 };                                   /* (the client's lines' sections a page has room for) */
+enum { PIC_W = MDRT_VDP_MAX_WIDTH, PIC_H = 240 };        /* (the largest picture: H40 widescreen) */
 enum { FPS_W = 64, FPS_H = 10 };                          /* (frames a second: its text, at the picture's resolution) */
-enum { SAY_W = 320, SAY_H = 10 };                         /* (a line said at the bottom of the picture) */
+enum { SAY_W = PIC_W, SAY_H = 10 };                       /* (a line said at the bottom of the picture) */
 
 /* the menu's pages and items */
 enum { PAGE_MAIN, PAGE_VIDEO, PAGE_SOUND, PAGE_OPTIONS, PAGE_KEYS, PAGE_ROM, PAGE_PLAYERS, PAGE_CBUTTONS, PAGE_CSYS, PAGE_SAVE, PAGE_LOAD, PAGE_CAPTURE,
        PAGE_CLIENT, PAGE_PICK, PAGE_NET };
 enum { SLOT_COUNT = 8 };                                  /* save slots; 0 is the Autosave (where the last run was, kept on quitting) */
 enum { I_RESUME = 1, I_ROM, I_RESET, I_SAVE, I_LOAD, I_VIDEO, I_SOUND, I_OPTIONS, I_KEYS, I_QUIT, I_BACK,
-       I_UPSCALE, I_SCALE, I_ASPECT, I_FULL, I_VSYNC, I_COLOURS, I_BLEND, I_SCANLINES, I_MASK, I_VOLUME, I_MUTE, I_FM_CORE, I_FM_CHIP, I_FAST, I_UP,
+       I_UPSCALE, I_SCALE, I_ASPECT, I_WIDESCREEN, I_FULL, I_VSYNC, I_COLOURS, I_BLEND, I_SCANLINES, I_MASK, I_VOLUME, I_MUTE, I_FM_CORE, I_FM_CHIP, I_FAST, I_UP,
        I_PLAYERS, I_ADAPTOR, I_TURBO, I_DEADZONE, I_CBUTTONS,
        I_CAPTURE, I_CAP_REPLAY, I_CAP_RECORD, I_CAP_SECONDS, I_CAP_GIFSCALE, I_USE, I_FPS, I_CSECTION,
        I_NET, I_NET_ROLE, I_NET_ADDR, I_NET_PORT, I_NET_DELAY, I_NET_START, I_NET_LEAVE, I_NET_NAME, I_NET_HERE, I_NET_ALL,
@@ -255,8 +260,8 @@ typedef struct sdl {
     int queue_frames;           /* sound queued before the next frame goes (the latency) */
     SDL_atomic_t fast_speed;    /* fast-forward's times the speed (0: as fast as it goes) */
     SDL_mutex *lock;
-    uint32_t picture[320 * 240];
-    uint16_t raw[320 * 240];    /* the picture's VDP colours (made RGB again when the colours change) */
+    uint32_t picture[PIC_W * PIC_H];   /* w x h, pitch w */
+    uint16_t raw[PIC_W * PIC_H];       /* the picture's VDP colours (made RGB again when the colours change) */
     int width, height, fresh, redraw;
     SDL_atomic_t curve;         /* the colours' levels: mdrt_vdp_rgb's curve */
     SDL_atomic_t buttons[MDRT_PADS], quit, stop, paused, in_menu, done;
@@ -321,7 +326,7 @@ typedef struct sdl {
     uint32_t *pending_pic;      /* the picture when it was asked for */
     int pending_w, pending_h;
     int slot, quitting;         /* the slot chosen last; quitting once the Autosave is saved */
-    uint32_t thumb[320 * 240];  /* the menu's picture of the slot selected */
+    uint32_t thumb[PIC_W * PIC_H];  /* the menu's picture of the slot selected (pitch PIC_W) */
     int scale, aspect;
     int vsync;                  /* the frames shown in step with the screen's refresh (no tearing) */
     Uint32 frame_event;         /* present's to the window's thread: a frame is fresh ((Uint32)-1: none) */
@@ -376,7 +381,7 @@ typedef struct sdl {
     int menu_open, page, confirm, binding, capture;   /* (capture: the Switch button pressed for the confirm step) */
     int trig[2];                /* (Switch: ZL and ZR's last state, for their presses) */
     int text_editing;           /* (Switch: the field whose software keyboard is open, or -1) */
-    uint32_t menu_px[320 * 240];
+    uint32_t menu_px[PIC_W * PIC_H];
     char dir[1024];             /* the ROM page's directory */
     int pick;                   /* the client's option the browser finds a choice for (PAGE_PICK) */
     char pick_dir[1024];        /* its directory */
@@ -393,6 +398,8 @@ typedef struct sdl {
     Uint32 sw_audio_read, sw_audio_write, sw_audio_count, sw_audio_prefill;
     /* the screen's 60 Hz with vsync on: one game frame for each refresh, and its sound */
     SDL_atomic_t vsync_on;                 /* (the window's thread's video.vsync, for the game thread) */
+    int widescreen;                        /* (the window's thread's) video.widescreen: 1 is on */
+    SDL_atomic_t wide_want;                /* (the window's thread's) extra columns for the game thread */
     SDL_atomic_t present_seq, present_done; /* (a frame handed to the window's thread; it showed it) */
     uint64_t frame_start;                  /* (the game thread) when the last frame began (performance counts) */
     int16_t *sw_resampled;                 /* the frame's sound squeezed for 60 Hz, for the ring */
@@ -447,8 +454,8 @@ static void present(void *user, const uint16_t *px, int w, int h, int pitch)
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             uint16_t c = px[y * pitch + x];
-            s->raw[y * 320 + x] = c;
-            s->picture[y * 320 + x] = 0xFF000000u | mdrt_vdp_rgb(c, curve);
+            s->raw[y * w + x] = c;
+            s->picture[y * w + x] = 0xFF000000u | mdrt_vdp_rgb(c, curve);
         }
     s->width = w;
     s->height = h;
@@ -756,9 +763,31 @@ static void net_status(sdl *s)
     }
 }
 
+#ifdef __SWITCH__
+/* video.widescreen, made on the game thread between frames (the present callback has the
+ * current frame; the next beam starts at the new width). The client's wide_gameplay says
+ * when the picture is gameplay: menus and cutscenes stay at 320. */
+static void apply_wide(sdl *s)
+{
+    if (!s->m) return;
+    int enabled = SDL_AtomicGet(&s->wide_want) != 0;
+    int want = enabled ? MDRT_VDP_MAX_EXTRA : 0;
+    if (s->o->wide_gameplay && !s->o->wide_gameplay(enabled, s->user)) want = 0;
+    if (mdrt_wide(s->m) == want) return;
+    if (mdrt_set_wide(s->m, want) < 0) {
+        fprintf(stderr, "switch: widescreen %s failed\n", want ? "on" : "off");
+        SDL_AtomicSet(&s->wide_want, mdrt_wide(s->m));
+        if (s->o->wide_gameplay) s->o->wide_gameplay(0, s->user);
+    }
+}
+#endif
+
 static int frame_wait(void *user)
 {
     sdl *s = user;
+#ifdef __SWITCH__
+    apply_wide(s);
+#endif
     if (SDL_AtomicGet(&s->session)) {                     /* netplay: by the clock; time spent waiting on the other not made up */
         s->waits++;
         net_status(s);
@@ -780,6 +809,9 @@ static int frame_wait(void *user)
         if (!SDL_AtomicGet(&s->in_menu) && SDL_AtomicSet(&s->step, 0)) break;   /* one frame on */
         SDL_Delay(5);
     }
+#ifdef __SWITCH__
+    apply_wide(s);                                        /* (a change made in the menu) */
+#endif
     int fm = SDL_AtomicSet(&s->fm_want, 0);               /* the player's FM chip, between frames */
     if (fm) mdrt_set_fm(s->m, mdrt_fm_cores((fm - 1) / 2), (fm - 1) % 2);
     int fast = SDL_AtomicGet(&s->fast), slow = SDL_AtomicGet(&s->slow), speed = SDL_AtomicGet(&s->fast_speed);
@@ -971,6 +1003,9 @@ static int start_game(sdl *s)
     SDL_AtomicSet(&s->done, 0);
     SDL_AtomicSet(&s->stop, 0);
     SDL_AtomicSet(&s->fm_want, 0);
+#ifdef __SWITCH__
+    SDL_AtomicSet(&s->wide_want, s->widescreen ? MDRT_VDP_MAX_EXTRA : 0);   /* (apply_wide sets the width in gameplay) */
+#endif
     s->thread = SDL_CreateThread(game_thread, "game", s);
     if (!s->thread) { mdrt_free(s->m); s->m = NULL; }
     return s->thread != NULL;
@@ -1334,6 +1369,9 @@ static void settings_load(sdl *s)
             "# standard, full or console (the levels a console puts out). video.blend: off, dither or soft.\n"
             "# video.scanlines: off, light, medium or heavy. video.mask: off, aperture, slot or dot.\n"
             "# video.vsync: on (frames shown in step with the screen: no tearing) or off.\n"
+#ifdef __SWITCH__
+            "# video.widescreen: off or 16:9 (the H40 picture wider, square aspect).\n"
+#endif
             "# audio.volume: 0-100.\n"
             "# audio.device: empty for the default. audio.latency: frames of sound queued (1-10).\n"
             "# audio.fm_core: nuked or ymfm. audio.fm_chip: YM2612 or YM3438.\n"
@@ -1350,6 +1388,9 @@ static void settings_load(sdl *s)
         { "window.width", "960" }, { "window.height", "672" }, { "window.fullscreen", "0" },
         { "video.upscaler", "off" }, { "video.scale", "sharp" }, { "video.aspect", "square" }, { "video.colours", "standard" },
         { "video.blend", "off" }, { "video.scanlines", "off" }, { "video.mask", "off" }, { "video.vsync", "on" },
+#ifdef __SWITCH__
+        { "video.widescreen", "off" },
+#endif
         { "audio.volume", "100" }, { "audio.mute", "0" }, { "audio.device", "" },
 #ifdef __SWITCH__
         { "audio.latency", "4" },                           /* (a little more margin on Switch) */
@@ -1437,6 +1478,10 @@ static void settings_load(sdl *s)
     s->mask = named(mdrt_settings_get(s->set, "video.mask"), mask_name, MDRT_MASK_COUNT, MDRT_MASK_OFF);
     s->vsync = named(mdrt_settings_get(s->set, "video.vsync"), off_on, 2, 1);
     s->aspect = o->aspect ? MDRT_ASPECT_4_3 : named(mdrt_settings_get(s->set, "video.aspect"), aspect_name, 2, MDRT_ASPECT_SQUARE);
+#ifdef __SWITCH__
+    s->widescreen = named(mdrt_settings_get(s->set, "video.widescreen"), widescreen_name, 2, 0);
+    SDL_AtomicSet(&s->wide_want, s->widescreen ? MDRT_VDP_MAX_EXTRA : 0);
+#endif
     SDL_AtomicSet(&s->volume, clamp(mdrt_settings_get_int(s->set, "audio.volume", 100), 0, 100));
     SDL_AtomicSet(&s->mute, mdrt_settings_get_int(s->set, "audio.mute", 0) != 0);
     s->queue_frames = clamp(mdrt_settings_get_int(s->set, "audio.latency", 3), 1, 10);
@@ -1534,9 +1579,9 @@ static void screenshot(sdl *s)
 {
     SDL_LockMutex(s->lock);
     int w = s->width, h = s->height;
-    size_t n = w ? mdrt_png_encode(s->picture, w, h, 320, NULL, 0) : 0;
+    size_t n = w ? mdrt_png_encode(s->picture, w, h, w, NULL, 0) : 0;
     uint8_t *png = n ? malloc(n) : NULL;
-    if (png) mdrt_png_encode(s->picture, w, h, 320, png, n);
+    if (png) mdrt_png_encode(s->picture, w, h, w, png, n);
     SDL_UnlockMutex(s->lock);
     if (!png) return;
     const char *dir = mdrt_settings_get(s->set, "general.screenshots");
@@ -2003,11 +2048,11 @@ static void slot_picture(sdl *s)
     if (file_size(path) <= 0) return;
     uint8_t *png = read_file(path, &n, &why);
     int w, h;
-    if (png && !mdrt_png_decode(png, n, s->thumb, 320, 240, &w, &h)) {
+    if (png && !mdrt_png_decode(png, n, s->thumb, PIC_W, PIC_H, &w, &h)) {
         s->menu.image = s->thumb;
         s->menu.image_w = w;
         s->menu.image_h = h;
-        s->menu.image_pitch = 320;
+        s->menu.image_pitch = PIC_W;
     }
     free(png);
 }
@@ -2058,6 +2103,9 @@ static void build_page(sdl *s, int page, int select)
         mdrt_menu_add_choice(m, I_UPSCALE, "Upscaler", s->upscale_label, MDRT_UPSCALE_COUNT, s->upscale);
         mdrt_menu_add_choice(m, I_SCALE, "Scaling", scale_name, 3, s->scale);
         mdrt_menu_add_choice(m, I_ASPECT, "Aspect", aspect_label, 2, s->aspect);
+#ifdef __SWITCH__
+        mdrt_menu_add_choice(m, I_WIDESCREEN, "Widescreen", widescreen_label, 2, s->widescreen);
+#endif
         mdrt_menu_add_choice(m, I_COLOURS, "Colours", colours_label, 3, s->colours);
         mdrt_menu_add_choice(m, I_BLEND, "Blend", blend_label, MDRT_BLEND_COUNT, s->blend);
         mdrt_menu_add_choice(m, I_SCANLINES, "Scanlines", scanlines_name, MDRT_SCANLINES_COUNT, s->scanlines);
@@ -2351,8 +2399,9 @@ static void ask_save(sdl *s, int slot)
     slot_path(s, path, sizeof path, slot, ".state.new");
     remove(path);
     SDL_LockMutex(s->lock);
-    if (!s->pending_pic) s->pending_pic = malloc(320 * 240 * sizeof *s->pending_pic);
-    if (s->pending_pic) memcpy(s->pending_pic, s->picture, sizeof s->picture);
+    if (!s->pending_pic) s->pending_pic = malloc(PIC_W * PIC_H * sizeof *s->pending_pic);
+    size_t bytes = (size_t)s->width * (size_t)s->height * sizeof *s->picture;
+    if (s->pending_pic && bytes && bytes <= sizeof s->picture) memcpy(s->pending_pic, s->picture, bytes);
     s->pending_w = s->width;
     s->pending_h = s->height;
     SDL_UnlockMutex(s->lock);
@@ -2394,10 +2443,10 @@ static void check_pending(sdl *s)
         remove(path);                                     /* (Windows renames over nothing) */
         if (rename(made, path) == 0 && s->pending) {
             slot_path(s, path, sizeof path, s->pending, ".png");
-            size_t len = s->pending_pic && s->pending_w ? mdrt_png_encode(s->pending_pic, s->pending_w, s->pending_h, 320, NULL, 0) : 0;
+            size_t len = s->pending_pic && s->pending_w ? mdrt_png_encode(s->pending_pic, s->pending_w, s->pending_h, s->pending_w, NULL, 0) : 0;
             uint8_t *png = len ? malloc(len) : NULL;
             FILE *f = png ? fopen(path, "wb") : NULL;
-            if (f) { mdrt_png_encode(s->pending_pic, s->pending_w, s->pending_h, 320, png, len); fwrite(png, 1, len, f); fclose(f); }
+            if (f) { mdrt_png_encode(s->pending_pic, s->pending_w, s->pending_h, s->pending_w, png, len); fwrite(png, 1, len, f); fclose(f); }
             free(png);
             snprintf(msg, sizeof msg, "state saved: slot %d", s->pending);
             notice(s, msg);
@@ -2745,13 +2794,20 @@ static void act(sdl *s, int id)
         s->aspect = it->value;
         mdrt_settings_set(s->set, "video.aspect", aspect_name[s->aspect]);
         return;
+#ifdef __SWITCH__
+    case I_WIDESCREEN:                                    /* (made on the game thread between frames) */
+        s->widescreen = it->value;
+        mdrt_settings_set(s->set, "video.widescreen", widescreen_name[s->widescreen]);
+        SDL_AtomicSet(&s->wide_want, s->widescreen ? MDRT_VDP_MAX_EXTRA : 0);
+        return;
+#endif
     case I_COLOURS:                                       /* (the picture under the menu made again) */
         s->colours = it->value;
         mdrt_settings_set(s->set, "video.colours", colours_name[s->colours]);
         SDL_AtomicSet(&s->curve, colours_curve[s->colours]);
         SDL_LockMutex(s->lock);
         for (int y = 0; y < s->height; y++)
-            for (int x = 0; x < s->width; x++) s->picture[y * 320 + x] = 0xFF000000u | mdrt_vdp_rgb(s->raw[y * 320 + x], colours_curve[s->colours]);
+            for (int x = 0; x < s->width; x++) s->picture[y * s->width + x] = 0xFF000000u | mdrt_vdp_rgb(s->raw[y * s->width + x], colours_curve[s->colours]);
         s->fresh = 1;
         SDL_UnlockMutex(s->lock);
         return;
@@ -3215,18 +3271,18 @@ static void ren_present(sdl *s)
 /* room for the game's frame taken out and blended */
 static int frame_ready(sdl *s)
 {
-    if (!s->frame) s->frame = malloc(320 * 240 * sizeof *s->frame);
-    if (!s->blended) s->blended = malloc(320 * 240 * sizeof *s->blended);
+    if (!s->frame) s->frame = malloc(PIC_W * PIC_H * sizeof *s->frame);
+    if (!s->blended) s->blended = malloc(PIC_W * PIC_H * sizeof *s->blended);
     return s->frame && s->blended;
 }
 
 /* room for the upscaled frame at factor f (the buffers once, at the largest; a texture for f) */
 static int big_ready(sdl *s, int f)
 {
-    if (!s->big) s->big = malloc(320 * 240 * 16 * sizeof *s->big);
-    if (!s->big_scratch) s->big_scratch = malloc(320 * 240 * 4 * sizeof *s->big_scratch);
+    if (!s->big) s->big = malloc(PIC_W * PIC_H * 16 * sizeof *s->big);
+    if (!s->big_scratch) s->big_scratch = malloc(PIC_W * PIC_H * 4 * sizeof *s->big_scratch);
     if (s->big_tex && s->big_f != f) { tex_destroy(s, s->big_tex); s->big_tex = NULL; }
-    if (!s->big_tex) s->big_tex = tex_create(s, 320 * f, 240 * f, 0, SDL_BLENDMODE_NONE, 0);
+    if (!s->big_tex) s->big_tex = tex_create(s, PIC_W * f, PIC_H * f, 0, SDL_BLENDMODE_NONE, 0);
     s->big_f = f;
     return s->big && s->big_scratch && s->big_tex;
 }
@@ -3375,11 +3431,12 @@ static void draw(sdl *s)
     int fresh = s->fresh, w = s->width, h = s->height;
     if (s->menu_open && (fresh || s->redraw)) {          /* the menu over the picture as it stands */
         if (!w) { w = 320; h = 224; memset(s->menu_px, 0, sizeof s->menu_px); }
-        else for (int y = 0; y < h; y++) memcpy(s->menu_px + y * 320, s->picture + y * 320, (size_t)w * 4);
+        else for (int y = 0; y < h; y++) memcpy(s->menu_px + y * w, s->picture + y * w, (size_t)w * 4);
     } else if (fresh && work) {                           /* (taken, then worked on outside the lock) */
-        for (int y = 0; y < h; y++) memcpy(s->frame + y * 320, s->picture + y * 320, (size_t)w * 4);
-    } else if (fresh) {
-        tex_update(s, s->tex, NULL, s->picture, 320 * 4);
+        for (int y = 0; y < h; y++) memcpy(s->frame + y * w, s->picture + y * w, (size_t)w * 4);
+    } else if (fresh && w > 0 && h > 0) {
+        SDL_Rect r = { 0, 0, w, h };
+        tex_update(s, s->tex, &r, s->picture, w * 4);
     }
     s->fresh = 0;
     SDL_UnlockMutex(s->lock);
@@ -3388,8 +3445,9 @@ static void draw(sdl *s)
     int cols = w, lines = h;                              /* (the picture's own size, for the scanlines) */
     if (s->menu_open) {
         if (!w) { w = 320; h = 224; }
-        mdrt_menu_draw(&s->menu, s->menu_px, w, h, 320);
-        tex_update(s, s->tex, NULL, s->menu_px, 320 * 4);
+        mdrt_menu_draw(&s->menu, s->menu_px, w, h, w);
+        SDL_Rect r = { 0, 0, w, h };
+        tex_update(s, s->tex, &r, s->menu_px, w * 4);
     } else if (work) {
 #ifdef __SWITCH__
         if (gpu_up && (w <= 0 || h <= 0 || !gpu_ready(s, method, w, h))) {
@@ -3399,12 +3457,12 @@ static void draw(sdl *s)
 #endif
         if (fresh) {
             const uint32_t *px = s->frame;
-            if (blend) { mdrt_look_blend(blend, s->frame, w, h, 320, s->blended, 320); px = s->blended; }
+            if (blend) { mdrt_look_blend(blend, s->frame, w, h, w, s->blended, w); px = s->blended; }
             if (method) {                                 /* the game's frame, magnified */
 #ifdef __SWITCH__
                 if (gpu_up) {
                     SDL_Rect r = { 0, 0, w, h };
-                    tex_update(s, s->tex, &r, px, 320 * 4);
+                    tex_update(s, s->tex, &r, px, w * 4);
                     if (!swgl_upscale_render(s->ren, gpu_m, s->tex, s->gpu_tex, s->gpu_mid, w, h)) {
                         gpu_up = 0;                           /* (shader or target failed: CPU this frame) */
                         if (!big_ready(s, f)) { method = MDRT_UPSCALE_OFF; f = 1; }
@@ -3413,12 +3471,12 @@ static void draw(sdl *s)
 #endif
                 if (method && !gpu_up) {
                     SDL_Rect r = { 0, 0, w * f, h * f };
-                    mdrt_upscale(method, px, w, h, 320, s->big, w * f, s->big_scratch);
+                    mdrt_upscale(method, px, w, h, w, s->big, w * f, s->big_scratch);
                     tex_update(s, s->big_tex, &r, s->big, w * f * 4);
                 }
             } else {
                 SDL_Rect r = { 0, 0, w, h };
-                tex_update(s, s->tex, &r, px, 320 * 4);
+                tex_update(s, s->tex, &r, px, w * 4);
             }
         }
         if (method) {
@@ -3434,7 +3492,12 @@ static void draw(sdl *s)
     s->redraw = 0;
     int ww, wh;
     ren_output_size(s, &ww, &wh);
-    mdrt_view v = mdrt_view_place(ww, wh, w, h, s->scale, s->aspect);
+#ifdef __SWITCH__
+    int aspect = cols > 320 ? MDRT_ASPECT_SQUARE : s->aspect;   /* (4:3 would squeeze a wide picture) */
+#else
+    int aspect = s->aspect;
+#endif
+    mdrt_view v = mdrt_view_place(ww, wh, w, h, s->scale, aspect);
     SDL_Rect src = { 0, 0, w, h }, dst = { v.x, v.y, v.w, v.h }, *from = &src;
     ren_clear(s);
     tex_blend(tex, SDL_BLENDMODE_NONE);
@@ -3543,7 +3606,7 @@ static SDL_AudioDeviceID open_sound(sdl *s, SDL_AudioSpec *want)
 static void net_page(sdl *s, const char *const *lines, int n)
 {
     SDL_LockMutex(s->lock);
-    for (int i = 0; i < 320 * 224; i++) s->picture[i] = 0xFF101828u;
+    for (int i = 0; i < 320 * 224; i++) s->picture[i] = 0xFF101828u;   /* (320 wide, pitch 320) */
     for (int i = 0; i < n; i++) mdrt_menu_text(s->picture, 320, 224, 320, 16, 80 + 14 * i, lines[i], i ? 0xFFB0B8C8u : 0xFFFFFFFFu);
     s->width = 320;
     s->height = 224;
@@ -3886,7 +3949,7 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
 #endif
     set_vsync(s);
     s->frame_event = SDL_RegisterEvents(1);
-    s->tex = s->ren ? tex_create(s, 320, 240, 0, SDL_BLENDMODE_NONE, 0) : NULL;
+    s->tex = s->ren ? tex_create(s, PIC_W, PIC_H, 0, SDL_BLENDMODE_NONE, 0) : NULL;
     if (!s->tex) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); SDL_Quit(); return 1; }
 #ifdef __SWITCH__
     s->rate = cfg->audio_rate ? cfg->audio_rate : SW_AUDIO_RATE;

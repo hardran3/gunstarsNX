@@ -134,11 +134,14 @@ uint16_t AngleIndex(uint16_t *angle)
     return (uint16_t)((*angle + 8) & 0x1F0);
 }
 
-/* $04C3EA. Off the screen (x $70-$1CF, y $88-$1AF): removed. */
+/* $04C3EA. Off the screen (x $70-$1CF, y $88-$1AF): removed. Wide gameplay adds 10 columns
+ * each side ($28 pixels) to the x limits. */
 void ObjectRemoveOffscreen(uint16_t obj)
 {
+    uint16_t pad = game_wide ? GAME_WIDE_PAD : 0;
     if ((int16_t)(rd16(obj + O_Y) - 0x88) < 0 || (int16_t)(rd16(obj + O_Y) - 0x1B0) >= 0
-        || (int16_t)(rd16(obj + O_X) - 0x70) < 0 || (int16_t)(rd16(obj + O_X) - 0x1D0) >= 0)
+        || (int16_t)(rd16(obj + O_X) - (0x70 - pad)) < 0
+        || (int16_t)(rd16(obj + O_X) - (0x1D0 + pad)) >= 0)
         wr16(obj + O_FLAGS, 0x1000);
 }
 

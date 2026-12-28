@@ -349,6 +349,7 @@ static void power_on(mdrt *m)
 {
     native_hal_start(m);
     memset(ram, 0, RAM_SIZE);
+    game_wide = 0;
     reg_a6 = 0;
     reg_a5_left = 0;
     reg_sp = REG_SP_START;
@@ -369,6 +370,20 @@ void native_game(mdrt *m, void *user)
     Start();
     MainLoop();
 }
+
+#ifdef __SWITCH__
+/* Widescreen is for gameplay only: a stage (mode $38) or the attract demo (mode $14). The
+ * side columns' gameplay rules are for single player only: netplay keeps the 320-pixel logic
+ * so a Switch can still play with a PC on upstream 0.2.2. */
+static int native_wide_gameplay(int enabled, void *user)
+{
+    (void)user;
+    uint16_t mode = rd16(v_mode);
+    int gameplay = mode == 0x14 || mode == 0x38;
+    game_wide = enabled && gameplay && !native_net_on();
+    return gameplay;
+}
+#endif
 
 /* an option that changes the simulation, into netplay's identity */
 static void add_setup(char *setup, size_t size, const char *opt, const char *value)
@@ -478,6 +493,9 @@ int main(int argc, char **argv)
                                .rom_path = rom_given, .rom_default = rom,
                                .rom_hint = "Gunstar Heroes (U): the 1 MB cartridge",
                                .rom_check = rom_ok, .rom_use = rom_use };
+#ifdef __SWITCH__
+        o.wide_gameplay = native_wide_gameplay;
+#endif
         o.net_identity = native_net_identity(GUNSTAR_VERSION, setup);   /* (the menu's Online page) */
         o.net_reset = 1;                                  /* (the host's Reset in a session: the console for everyone) */
         o.net_states = 1;                                 /* (save slots in a session: anyone saves, the host loads for everyone) */

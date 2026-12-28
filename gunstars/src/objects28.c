@@ -87,13 +87,13 @@ void SatellitePair(uint16_t obj)
     }
     if (s == 2) {
         wr32(obj + 0x18, rd32(obj + 0x18) - 0x8000);
-        if ((int16_t)(rd16(obj + O_X) - 0x70) < 0) {
+        if ((int16_t)(rd16(obj + O_X) - (uint16_t)(wide_left() - 0x10)) < 0) {
             wr16((uint16_t)rd32(obj + 0x48) + O_FLAGS, 0x1000);
             wr16((uint16_t)rd32(obj + 0x4C) + O_FLAGS, 0x1000);
             remove_me(obj);
             return;
         }
-    } else if ((int16_t)(rd16(obj + O_X) - 0x1A0) >= 0) {
+    } else if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x20)) >= 0) {
         next_state(obj, 1);
     }
     uint16_t d6 = (uint16_t)((rd16(obj + 0x56) + 0x18) & 0x1FE);
@@ -295,9 +295,9 @@ void BoxBouncer(uint16_t obj)
         if (count_down(obj + 0x48)) { bouncer_stop(obj); return; }
     }
     if (bit8(obj + 0x18, 7)) {
-        if ((int16_t)(rd16(obj + O_X) - 0x90) >= 0) return;
+        if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x10)) >= 0) return;
     } else {
-        if ((int16_t)(rd16(obj + O_X) - 0x1B0) < 0) return;
+        if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x10)) < 0) return;
     }
     wr32(obj + O_Y, rd32(obj + O_Y) + rd32(obj + 0x1C));
     wr16(obj + 0x0E, rd16(obj + 0x0E) ^ 0x800);
@@ -381,11 +381,11 @@ void ClusterStart(uint16_t obj)
  * reached: bpl and bmi take every case). */
 void ClusterSteer(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x88) < 0) {
+    if ((int16_t)(rd16(obj + O_X) - wide_left_in(8)) < 0) {
         wr32(obj + 0x18, rd32(obj + 0x18) + 0x8000);
         return;
     }
-    if ((int16_t)(rd16(obj + O_X) - 0x1B8) >= 0) {
+    if ((int16_t)(rd16(obj + O_X) - wide_right_in(8)) >= 0) {
         wr32(obj + 0x18, rd32(obj + 0x18) - 0x8000);
         return;
     }
@@ -793,13 +793,13 @@ void LauncherSpeed(uint16_t obj)
 /* $02929E. Gone at x $1C4. */
 void LauncherOut(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x1C4) >= 0) remove_me(obj);
+    if ((int16_t)(rd16(obj + O_X) - (wide_right() + 4)) >= 0) remove_me(obj);
 }
 
 /* loc_0292B0: gone at x $1C0 */
 static void launcher_out_1c0(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x1C0) >= 0) remove_me(obj);
+    if ((int16_t)(rd16(obj + O_X) - wide_right()) >= 0) remove_me(obj);
 }
 
 /* $02935E. Its riding time (+$5C) by the difficulty. */
@@ -1141,7 +1141,7 @@ void Shell25C(uint16_t obj)
         wr32(obj + 0x18, d2);
         return;
     }
-    if ((int16_t)(rd16(obj + O_X) - 0x80) < 0 || (int16_t)(rd16(obj + O_X) - 0x240) >= 0) {
+    if ((int16_t)(rd16(obj + O_X) - wide_left()) < 0 || (int16_t)(rd16(obj + O_X) - (uint16_t)(wide_right() + 0x80)) >= 0) {
         remove_me(obj);
         return;
     }

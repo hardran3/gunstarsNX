@@ -1720,8 +1720,8 @@ void CaptainFrame(uint16_t obj)
 {
     wr16(obj + C_CLOCK, (uint16_t)(rd16(obj + C_CLOCK) - 1));
     wr8(obj + 0x20, 0x80);
-    if ((int16_t)(rd16(obj + O_X) - 0x80) < 0) wr16(obj + O_X, 0x80);
-    else if ((int16_t)(rd16(obj + O_X) - 0x1C0) >= 0) wr16(obj + O_X, 0x1C0);
+    if ((int16_t)(rd16(obj + O_X) - wide_left()) < 0) wr16(obj + O_X, wide_left());
+    else if ((int16_t)(rd16(obj + O_X) - wide_right()) >= 0) wr16(obj + O_X, wide_right());
     else if ((int16_t)(rd16(obj + O_Y) - 0x8C) < 0) wr16(obj + O_Y, 0x8C);
     if ((int16_t)(rd16(obj + O_Y) - 0x200) >= 0) {
         wr16(obj + O_FLAGS, 0x1000);

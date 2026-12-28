@@ -40,7 +40,9 @@ struct mdrt {
     void *tick_user;
     mdrt_pad_fn pad_src;
     void *pad_user;
-    uint16_t *picture;          /* 320 x 240 */
+    uint16_t *picture;          /* 320 x 240: the active picture (the centred 320 when wide) */
+    uint16_t *wide_picture;     /* 400 x 240: the wide picture when wide is on */
+    int wide;                   /* H40 extra columns each side (0: off) */
     int16_t *fm_buf, *psg_buf, *audio;
     uint32_t nudge;             /* the default HV counter's nudge, pixel clocks since the handshake */
     uint32_t now;               /* the client's position in the frame, master clocks */
@@ -95,6 +97,18 @@ static uint16_t beam_hv(void *user)
 
 static uint32_t master_clock(const mdrt *m) { return m->cfg.pal ? MDRT_MASTER_CLOCK_PAL : MDRT_MASTER_CLOCK_NTSC; }
 
+/* start the next frame's picture (wide when set, else the plain 320-wide picture) */
+static void start_beam(mdrt *m)
+{
+    if (m->wide > 0 && m->wide_picture) {
+        mdrt_vdp_beam_start_wide(&m->lines, &m->vdp, m->wide_picture, MDRT_VDP_MAX_WIDTH, m->wide);
+        mdrt_vdp_beam_set_narrow(&m->lines, m->picture, 320);
+    } else {
+        mdrt_vdp_beam_start(&m->lines, &m->vdp, m->picture, 320);
+    }
+    m->lines.quiet = m->quiet > 0;
+}
+
 mdrt *mdrt_new(const mdrt_config *c)
 {
     mdrt *m = calloc(1, sizeof *m);
@@ -121,7 +135,7 @@ mdrt *mdrt_new(const mdrt_config *c)
     m->cap = 4096;
     m->ev = malloc(m->cap * sizeof *m->ev);
     if (!m->fm || !m->picture || !m->fm_buf || !m->psg_buf || !m->audio || !m->ev) { mdrt_free(m); return NULL; }
-    mdrt_vdp_beam_start(&m->lines, &m->vdp, m->picture, 320);
+    start_beam(m);
     for (int i = 0; i < 8; i++) m->fixed_kind[i] = i == 1 || i == 6 || i == 7 ? MDRT_PART_SIMULATION : MDRT_PART_PRESENTATION;
     return m;
 }
@@ -130,7 +144,7 @@ void mdrt_free(mdrt *m)
 {
     if (!m) return;
     mdrt_fm_free(m->fm);
-    free(m->picture); free(m->fm_buf); free(m->psg_buf); free(m->audio); free(m->ev); free(m->dma); free(m->scratch);
+    free(m->picture); free(m->wide_picture); free(m->fm_buf); free(m->psg_buf); free(m->audio); free(m->ev); free(m->dma); free(m->scratch);
     free(m);
 }
 
@@ -159,14 +173,29 @@ void mdrt_power_on(mdrt *m)
     m->reloaded = m->hcount = m->in_hint = 0;
     m->ndma = 0;
     memset(m->picture, 0, 320 * 240 * sizeof *m->picture);
-    mdrt_vdp_beam_start(&m->lines, &m->vdp, m->picture, 320);
-    m->lines.quiet = m->quiet > 0;                        /* (a frame played again: drawn again too) */
+    if (m->wide_picture) memset(m->wide_picture, 0, (size_t)MDRT_VDP_MAX_WIDTH * 240 * sizeof *m->wide_picture);
+    start_beam(m);                                        /* (a frame played again: drawn again too) */
 }
 
 mdrt_vdp *mdrt_get_vdp(mdrt *m) { return &m->vdp; }
 mdrt_pads *mdrt_get_pads(mdrt *m) { return &m->pads; }
 mdrt_sram *mdrt_get_sram(mdrt *m) { return &m->sram; }
 mdrt_fm *mdrt_get_fm(mdrt *m) { return m->fm; }
+
+int mdrt_set_wide(mdrt *m, int extra_columns)
+{
+    if (extra_columns < 0 || extra_columns > MDRT_VDP_MAX_EXTRA) return -1;
+    if (extra_columns && !m->wide_picture) {
+        m->wide_picture = calloc((size_t)MDRT_VDP_MAX_WIDTH * 240, sizeof *m->wide_picture);
+        if (!m->wide_picture) return -1;
+    }
+    if (m->wide != extra_columns) {
+        m->wide = extra_columns;
+        if (m->lines.drawn == 0 && m->now == 0) start_beam(m);   /* (not in a frame yet: from now) */
+    }
+    return 0;
+}
+int mdrt_wide(const mdrt *m) { return m->wide; }
 
 /* a write to the new chip, then the time the hardware's busy flag asks for (the samples dropped) */
 static void fm_copy_write(mdrt_fm *f, int port, uint8_t value, uint32_t mclk)
@@ -444,7 +473,12 @@ int mdrt_wait_vblank(mdrt *m)
     int quiet = m->quiet > 0, stop = 0;                   /* (a frame played again: the platform never sees it) */
     if (quiet) m->quiet--;
     else {
-        if (p->present) p->present(p->user, m->picture, mdrt_vdp_width(&m->vdp), mdrt_vdp_height(&m->vdp), 320);
+        if (p->present) {
+            if (m->wide > 0 && m->wide_picture)
+                p->present(p->user, m->wide_picture, mdrt_vdp_render_width(&m->vdp, m->wide), mdrt_vdp_height(&m->vdp), MDRT_VDP_MAX_WIDTH);
+            else
+                p->present(p->user, m->picture, mdrt_vdp_width(&m->vdp), mdrt_vdp_height(&m->vdp), 320);
+        }
         if (p->audio) p->audio(p->user, m->audio, made);
         stop = p->wait ? p->wait(p->user) : 0;
     }
@@ -460,8 +494,7 @@ int mdrt_wait_vblank(mdrt *m)
     m->frames++;
     m->nudge = 0;
     m->now = 0;
-    mdrt_vdp_beam_start(&m->lines, &m->vdp, m->picture, 320);
-    m->lines.quiet = m->quiet > 0;                        /* (drawn again from the frame the last quiet handshake begins) */
+    start_beam(m);                                        /* (drawn again from the frame the last quiet handshake begins) */
     m->reloaded = 0;
     mdrt_vdp_set_position(&m->vdp, 224, 0);
     mdrt_vdp_set_vblank(&m->vdp, 1);

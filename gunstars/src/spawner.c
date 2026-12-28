@@ -36,7 +36,7 @@ void SpawnTimersTick(void)
 /* a soldier at the right edge, its kind from the table (by the random) */
 static void soldier_right(uint16_t slot, uint32_t kinds)
 {
-    wr16(slot + O_X, 0x1C0);
+    wr16(slot + O_X, wide_right());
     wr16(slot + O_TYPE, 0x48);
     wr16(slot + KIND, rom16(kinds + (rd16(v_randomSeed) & 6)));
 }
@@ -62,8 +62,9 @@ void SpawnRightLow(uint32_t kinds)
 /* $03229E. N: a player is left of x $B0 (player 1 looked at first). */
 int PlayersLeftEdge(void)
 {
-    if (bit8(v_players, 0) && (int16_t)(rd16(v_player1 + O_X) - 0xB0) < 0) return 1;
-    if (bit8(v_players, 1)) return (int16_t)(rd16(v_player2 + O_X) - 0xB0) < 0;
+    int16_t edge = (int16_t)(wide_left() + 0x30);
+    if (bit8(v_players, 0) && (int16_t)(rd16(v_player1 + O_X) - edge) < 0) return 1;
+    if (bit8(v_players, 1)) return (int16_t)(rd16(v_player2 + O_X) - edge) < 0;
     return 0;
 }
 
@@ -75,7 +76,7 @@ void SpawnLeft(uint16_t kind)
     if (PlayersLeftEdge()) return;
     uint16_t slot = 0xCD40, t;
     if (!SlotFreeBelowCE(&slot, &t)) return;
-    wr16(slot + O_X, 0x80);
+    wr16(slot + O_X, wide_left());
     wr16(slot + O_TYPE, 0x48);
     wr16(slot + KIND, kind);
 }

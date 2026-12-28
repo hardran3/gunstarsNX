@@ -13,6 +13,18 @@
 /* VDP register n's word in v_vdpRegs ($8rvv; its value at +1) */
 #define VDP_REG(n) (v_vdpRegs + 2 * (n))
 
+/* Widescreen gameplay side columns: when game_wide is 1 (Switch, gameplay, not netplay) the
+ * 320-pixel view's left edge moves 40 pixels (0x28) left in a 400-pixel picture. It is a
+ * runtime setting, not part of the console or a save state. */
+#define GAME_WIDE_PAD 0x28
+extern int game_wide;
+/* The visible x edges (in object coordinates) for the current screen: $80 and $1C0 at 320 px. */
+static inline uint16_t wide_left(void) { return (uint16_t)(0x80 - (game_wide ? GAME_WIDE_PAD : 0)); }
+static inline uint16_t wide_right(void) { return (uint16_t)(0x1C0 + (game_wide ? GAME_WIDE_PAD : 0)); }
+/* The same edges moved in by `margin` pixels (for checks like x $90 / $1B0 at 320 px). */
+static inline uint16_t wide_left_in(int margin) { return (uint16_t)(wide_left() + margin); }
+static inline uint16_t wide_right_in(int margin) { return (uint16_t)(wide_right() - margin); }
+
 /* Registers the 68k keeps from one routine to another, kept in C globals (states carry them) */
 extern uint32_t reg_a6;     /* a6: no routine saves it, so it outlives them; the H-interrupt
                                handlers read their table through it (HintEffect sets it), and

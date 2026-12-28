@@ -8,7 +8,7 @@
 #include "mdrt/capture.h"
 #include "mdrt/vdp.h"
 
-enum { HEAD = 12, MAX_W = 320, MAX_H = 240 };
+enum { HEAD = 12, MAX_W = 400, MAX_H = 240 };
 
 typedef struct head { uint16_t w, h, colours; uint8_t bits, unused; uint32_t code_len; } head;
 

@@ -157,8 +157,8 @@ void ThrownStart(uint16_t obj)
 void ThrownFly(uint16_t obj)
 {
     if (bit8(obj + 0x18, 7)) {
-        if ((int16_t)(rd16(obj + O_X) - 0x88) < 0) wr32(obj + 0x18, ~rd32(obj + 0x18));
-    } else if ((int16_t)(rd16(obj + O_X) - 0x1B8) >= 0) {
+        if ((int16_t)(rd16(obj + O_X) - wide_left_in(8)) < 0) wr32(obj + 0x18, ~rd32(obj + 0x18));
+    } else if ((int16_t)(rd16(obj + O_X) - wide_right_in(8)) >= 0) {
         wr32(obj + 0x18, ~rd32(obj + 0x18));
     }
     uint32_t v = rd32(obj + 0x1C);

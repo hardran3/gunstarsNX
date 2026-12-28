@@ -582,7 +582,7 @@ static void dropship_up(uint16_t obj)
 static void dropship_bounds(uint16_t obj)
 {
     uint16_t x = rd16(obj + O_X), y = rd16(obj + O_Y);
-    if ((int16_t)(x - 0x1C0) >= 0 || (int16_t)(x - 0x80) < 0 || (int16_t)(y - 0x180) >= 0
+    if ((int16_t)(x - wide_right()) >= 0 || (int16_t)(x - wide_left()) < 0 || (int16_t)(y - 0x180) >= 0
         || (int16_t)(y - 0x80) < 0) {
         wr16(obj + O_STATE, 0);
         wr8(obj + 0x21, 0);
@@ -660,7 +660,7 @@ void DropshipRise(uint16_t obj)
 void DropshipClimb(uint16_t obj)
 {
     DropshipExhaust(obj);
-    if ((int16_t)(rd16(obj + O_X) - 0x80) >= 0) return;
+    if ((int16_t)(rd16(obj + O_X) - wide_left()) >= 0) return;
     next(obj, 4);
     look(obj, 0x0DFAD0);
     wr16(obj + 0x48, 0x20);
@@ -672,7 +672,7 @@ void DropshipAway(uint16_t obj)
 {
     if (dec(obj, 0x48)) {
         next(obj, 4);
-        wr16(obj + O_X, 0x80);
+        wr16(obj + O_X, wide_left());
         wr16(obj + O_Y, 0x60);
         wr32(obj + 0x4C, 0x10000);
         wr16(obj + 0x48, 0x10);
@@ -812,7 +812,7 @@ void LeaperStart(uint16_t obj)
     wr8(obj + 0x20, 0x90);
     wr16(obj + O_VITALITY, 4);
     wr16(obj + 0x26, 2);
-    wr16(obj + O_X, 0xB0);
+    wr16(obj + O_X, wide_left_in(0x30));
     wr16(obj + O_Y, 0x70);
     wr32(obj + 0x18, 0x18000);
     wr32(obj + 0x48, rom32(0x031EE4 + (seed() & 0xC)));
@@ -824,7 +824,7 @@ void LeaperStart(uint16_t obj)
 /* $031EF4. Step 4: falling at 1/8, bouncing off the level; past x $1B8 removed. */
 void LeaperHop(uint16_t obj)
 {
-    if ((int16_t)(rd16(obj + O_X) - 0x1B8) >= 0) {
+    if ((int16_t)(rd16(obj + O_X) - wide_right_in(8)) >= 0) {
         set8(obj + O_FLAGS, 4);
         return;
     }

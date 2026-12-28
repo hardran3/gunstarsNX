@@ -63,7 +63,7 @@ void SevenJointsClear(void)
  * speed); stopped at x $200 or more. */
 void SevenSpeedRight(uint16_t obj, uint32_t limit, uint32_t step)
 {
-    if (!below16(obj + O_X, 0x200)) { wr32(obj + 0x18, 0); return; }
+    if (!below16(obj + O_X, (uint16_t)(wide_right() + 0x40))) { wr32(obj + 0x18, 0); return; }
     if (neg32(limit - rd32(obj + 0x18))) return;
     add32(obj + 0x18, step);
 }
@@ -71,7 +71,7 @@ void SevenSpeedRight(uint16_t obj, uint32_t limit, uint32_t step)
 /* $02766C. Faster leftward by `step` down to ~limit; stopped below x $40. */
 void SevenSpeedLeft(uint16_t obj, uint32_t limit, uint32_t step)
 {
-    if (below16(obj + O_X, 0x40)) { wr32(obj + 0x18, 0); return; }
+    if (below16(obj + O_X, (uint16_t)(wide_left() - 0x40))) { wr32(obj + 0x18, 0); return; }
     if (!neg32(~limit - rd32(obj + 0x18))) return;
     wr32(obj + 0x18, rd32(obj + 0x18) - step);
 }
@@ -598,7 +598,7 @@ void SevenAFire(uint16_t obj)
     }
     SevenSlowX(obj, 0x1400);
     SevenAPose(obj);
-    if (below16(0xCCF4, 0xA0) || !below16(0xCCF4, 0x150) || below16(0xCCF0, 0x80) || !below16(0xCCF0, 0x1C0)) {
+    if (below16(0xCCF4, 0xA0) || !below16(0xCCF4, 0x150) || below16(0xCCF0, wide_left()) || !below16(0xCCF0, wide_right())) {
         add16(obj + O_STATE, 4);
         add16(0x9210, 1);
     } else {
@@ -1242,7 +1242,7 @@ void SevenAgain(uint16_t obj)
     SevenPoseBob(obj, 0x04E57E, 18);
     wr32(obj + 0x18, 0);
     wr32(obj + 0x1C, 0);
-    wr16(obj + O_X, 0x200);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x40));
     wr16(obj + O_Y, 0x100);
     wr16(obj + 0x54, 0x100);
     wr16(obj + 0x56, 0x20);
@@ -1420,7 +1420,7 @@ void SevenCBeam(void)
             from = s;
             r = 16;
         }
-        if (below16(s + O_X, 0x90) || !below16(s + O_X, 0x1B0)) {
+        if (below16(s + O_X, wide_left_in(0x10)) || !below16(s + O_X, wide_right_in(0x10))) {
             ax = (uint16_t)(ax + 0x100) & 0x1FE;
             from = s;
             r = 16;
@@ -2677,7 +2677,7 @@ void SevenArrive(uint16_t obj)
     wr16(0x9200, r & 0x1C);
     wr16(0x921C, (uint16_t)((int16_t)r >> 4) & 0x1C);
     wr16(0x921A, rom16(0x02679A + (uint32_t)(int16_t)rd16(v_difficulty)));
-    wr16(obj + O_X, 0x240);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x80));
     wr32(obj + 0x18, 0xFFFE0000);
     SevenCarrier(obj);
 }
@@ -4375,7 +4375,7 @@ void StomperBodyUp(uint16_t obj)
  * $80C2 $2C). States $14C, $150, $170, $184. */
 void StomperBodyBounce(uint16_t obj)
 {
-    if (!below16(obj + O_X, 0x1A0)) wr16(obj + O_X, 0x1A0);
+    if (!below16(obj + O_X, wide_right_in(0x20))) wr16(obj + O_X, wide_right_in(0x20));
     add32(obj + 0x1C, 0x4000);
     if (bit8(obj + 0x1C, 7) || below16(obj + O_Y, 0x13C)) return;
     add16(obj + O_STATE, 4);
@@ -4387,7 +4387,7 @@ void StomperBodyBounce(uint16_t obj)
  * $E22F0 (state $180). States $154, $174, $188. */
 void StomperBodyLand(uint16_t obj)
 {
-    if (!below16(obj + O_X, 0x1A0)) wr16(obj + O_X, 0x1A0);
+    if (!below16(obj + O_X, wide_right_in(0x20))) wr16(obj + O_X, wide_right_in(0x20));
     add32(obj + 0x1C, 0x4000);
     if (bit8(obj + 0x1C, 7) || below16(obj + O_Y, 0x13C)) return;
     wr16(obj + 0x48, 0x80);
@@ -5307,7 +5307,7 @@ void RicochetUp(uint16_t obj)
 /* $03CC44. Left to x $90; there a bounce used (none left: a puff), a puff. */
 void RicochetLeft(uint16_t obj)
 {
-    if (!below16(obj + O_X, 0x90)) { ricochet_look(obj); return; }
+    if (!below16(obj + O_X, wide_left_in(0x10))) { ricochet_look(obj); return; }
     add16(obj + 0x4A, 0xFFFF);
     if (neg16(rd16(obj + 0x4A))) { become_puff(obj); return; }
     add16(obj + O_STATE, 4);
@@ -5353,7 +5353,7 @@ void RicochetDown(uint16_t obj)
 /* $03CCF8. Right to x $1B0; there a bounce used, a puff. */
 void RicochetWall(uint16_t obj)
 {
-    if (below16(obj + O_X, 0x1B0)) { ricochet_look(obj); return; }
+    if (below16(obj + O_X, wide_right_in(0x10))) { ricochet_look(obj); return; }
     add16(obj + 0x4A, 0xFFFF);
     if (neg16(rd16(obj + 0x4A))) { become_puff(obj); return; }
     add16(obj + O_STATE, 4);
@@ -5518,8 +5518,8 @@ void SpitterShot(uint16_t obj)
 {
     if (rd16(obj + 0x18)) {
         if (bit8(obj + 0x18, 7)) {
-            if (below16(obj + O_X, 0xA0)) become_puff(obj);
-        } else if (!below16(obj + O_X, 0x1A0)) {
+            if (below16(obj + O_X, wide_left_in(0x20))) become_puff(obj);
+        } else if (!below16(obj + O_X, wide_right_in(0x20))) {
             become_puff(obj);
         }
         return;

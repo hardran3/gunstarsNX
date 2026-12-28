@@ -27,12 +27,29 @@ static int tile_pixel(const mdrt_vdp *v, uint16_t e, int x, int y)
 }
 
 /* a layer's line: colour (palette << 4 | index, 0 = transparent) and priority per pixel */
-struct layer { uint8_t col[320], pri[320]; };
+struct layer { uint8_t col[MDRT_VDP_MAX_WIDTH], pri[MDRT_VDP_MAX_WIDTH]; };
 
-/* bug_x: plane A's left edge next to a window on the left (0 when none). The partly shown plane A
- * column there shows the tiles of the column after it (the "window bug": the vdptest vector,
- * docs/HARDWARE.md). */
-static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscroll, int plane, int width, int bug_x, struct layer *out)
+static int clamp_extra(int extra_columns)
+{
+    if (extra_columns < 0) return 0;
+    if (extra_columns > MDRT_VDP_MAX_EXTRA) return MDRT_VDP_MAX_EXTRA;
+    return extra_columns;
+}
+
+static int output_width(const mdrt_vdp *v, int extra_columns)
+{
+    int base = mdrt_vdp_width(v);
+    if (base != 320 || extra_columns <= 0) return base;
+    return 320 + clamp_extra(extra_columns) * 8;
+}
+
+int mdrt_vdp_render_width(const mdrt_vdp *v, int extra_columns) { return output_width(v, extra_columns); }
+
+/* bug_x: plane A's left edge next to a window on the left (0 when none), in the plane's source
+ * pixels. The partly shown plane A column there shows the tiles of the column after it (the
+ * "window bug": the vdptest vector, docs/HARDWARE.md). In wide mode the output x is the source x
+ * plus center; side columns clamp per-cell VSRAM columns to the active area's 0..19. */
+static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscroll, int plane, int out_w, int base_w, int center, int bug_x, struct layer *out)
 {
     static const int cells[4] = { 32, 64, 32, 128 };      /* R16: 00 32, 01 64, 11 128 */
     int w = cells[v->s.reg[16] & 3], h = cells[(v->s.reg[16] >> 4) & 3];
@@ -41,12 +58,25 @@ static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscrol
      * 2c + 1 (B). A partly shown column at the left takes, in H40, the AND of VSRAM words 38 and
      * 39 for both planes, and in H32 no vertical scroll (the vdptest vector; docs/HARDWARE.md). */
     int fine = hscroll & 15;
-    int left = (width == 320) ? (v->s.vsram[38] & v->s.vsram[39]) : 0;
-    for (int x = 0; x < width; x++) {
+    int left = (base_w == 320) ? (v->s.vsram[38] & v->s.vsram[39]) : 0;
+    int lastcol = (base_w >> 4) - 1;
+    for (int x = 0; x < out_w; x++) {
+        int sx = x - center;
         int vs = v->s.vsram[plane];
-        if (v->s.reg[11] & 4) vs = x < fine ? left : v->s.vsram[(((x - fine) >> 4) * 2 + plane) % 40];
+        if (v->s.reg[11] & 4) {
+            if (sx >= 0 && sx < base_w && sx < fine) vs = left;
+            else {
+                int col;
+                if (sx < 0) col = 0;
+                else {
+                    col = (sx - fine) >> 4;
+                    if (col > lastcol) col = lastcol;
+                }
+                vs = v->s.vsram[(col * 2 + plane) % 40];
+            }
+        }
         int py = (line + vs) & (h * 8 - 1);
-        int px = (x - hscroll + (bug_x && x >= bug_x && x < bug_x + fine ? 16 : 0)) & (w * 8 - 1);
+        int px = (sx - hscroll + (bug_x && sx >= bug_x && sx < bug_x + fine ? 16 : 0)) & (w * 8 - 1);
         uint16_t e = vword(v, table + (uint32_t)(((py >> 3) * w + (px >> 3)) << 1));
         int c = tile_pixel(v, e, px & 7, py & 7);
         out->col[x] = (uint8_t)(c ? (((e >> 13) & 3) << 4) | c : 0);
@@ -69,9 +99,9 @@ static void window_span(const mdrt_vdp *v, int line, int width, int *x0, int *x1
  * link come from the sprite cache, tile and X from VRAM. Per line at most 20 sprites and 320
  * pixels in H40 (16 and 256 in H32); a sprite at X 0 (raw) after another sprite on the line hides
  * the rest of the line's sprites. Sprite tiles go down the columns first. */
-static void sprites(const mdrt_vdp *v, int line, int width, struct layer *out)
+static void sprites(const mdrt_vdp *v, int line, int out_w, int center, struct layer *out)
 {
-    int h40 = width == 320;
+    int h40 = mdrt_vdp_width(v) == 320;
     uint32_t base = h40 ? (uint32_t)(v->s.reg[5] & 0x7E) << 9 : (uint32_t)(v->s.reg[5] & 0x7F) << 9;
     int total = h40 ? 80 : 64, per_line = h40 ? 20 : 16, dots = h40 ? 320 : 256;
     memset(out->col, 0, sizeof out->col);
@@ -85,14 +115,14 @@ static void sprites(const mdrt_vdp *v, int line, int width, struct layer *out)
             if (++shown > per_line) break;
             uint32_t s = base + (uint32_t)(link << 3);
             uint16_t e = vword(v, s + 4);
-            int rawx = vword(v, s + 6) & 0x1FF, x = rawx - 128;
+            int rawx = vword(v, s + 6) & 0x1FF, x = rawx - 128 + center;
             if (rawx == 0 && shown > 1) masked = 1;
             int row = line - y;
             if (e & 0x1000) row = sh * 8 - 1 - row;
             for (int cx = 0; cx < sw * 8; cx++) {
                 if (dots-- <= 0) break;
                 int sx = x + cx;
-                if (masked || sx < 0 || sx >= width || out->col[sx]) continue;
+                if (masked || sx < 0 || sx >= out_w || out->col[sx]) continue;
                 int tx = (e & 0x0800) ? sw * 8 - 1 - cx : cx;
                 uint16_t t = (uint16_t)((e & 0x7FF) + (tx >> 3) * sh + (row >> 3));
                 int p = tile_pixel(v, (uint16_t)(t & 0x7FF), tx & 7, row & 7);
@@ -107,38 +137,47 @@ static void sprites(const mdrt_vdp *v, int line, int width, struct layer *out)
     }
 }
 
-/* one line of the active area into o; each pixel's colour (palette << 4 | index, 0 the backdrop)
- * into idx too when it is given */
-static void draw_line(const mdrt_vdp *v, int line, uint16_t *o, uint8_t *idx)
+/* one line into o (active width, or wide with extra columns); each pixel's colour (palette << 4 |
+ * index, 0 the backdrop) into idx too when it is given */
+static void draw_line(const mdrt_vdp *v, int line, int extra_columns, uint16_t *o, uint8_t *idx)
 {
-    int width = mdrt_vdp_width(v);
+    int base_w = mdrt_vdp_width(v), out_w = output_width(v, extra_columns);
+    int center = (out_w - base_w) / 2;
     uint16_t back = v->s.cram[v->s.reg[7] & 0x3F];
     if (!(v->s.reg[1] & 0x40)) {                          /* R1 DISP off: the backdrop */
-        for (int x = 0; x < width; x++) o[x] = back;
-        if (idx) memset(idx, 0, (size_t)width);
+        for (int x = 0; x < out_w; x++) o[x] = back;
+        if (idx) memset(idx, 0, (size_t)out_w);
         return;
     }
     uint32_t ta = (uint32_t)(v->s.reg[2] & 0x38) << 10, tb = (uint32_t)(v->s.reg[4] & 7) << 13;
-    uint32_t tw = width == 320 ? (uint32_t)(v->s.reg[3] & 0x3C) << 10 : (uint32_t)(v->s.reg[3] & 0x3E) << 10;
+    uint32_t tw = base_w == 320 ? (uint32_t)(v->s.reg[3] & 0x3C) << 10 : (uint32_t)(v->s.reg[3] & 0x3E) << 10;
     uint32_t hs = (uint32_t)(v->s.reg[13] & 0x3F) << 10;
-    int wcells = width == 320 ? 64 : 32;
+    int wcells = base_w == 320 ? 64 : 32;
     struct layer a, b, s;
     int hl = 0;                                           /* R11 bits 1-0: per cell (2) or line (3) */
     if ((v->s.reg[11] & 3) == 2) hl = line & ~7;
     else if ((v->s.reg[11] & 3) == 3) hl = line;
     int hsa = vword(v, hs + (uint32_t)(hl << 2)) & 0x3FF, hsb = vword(v, hs + (uint32_t)(hl << 2) + 2) & 0x3FF;
-    int w0, w1;
-    window_span(v, line, width, &w0, &w1);
-    scroll_plane(v, line, tb, hsb, 1, width, 0, &b);
-    scroll_plane(v, line, ta, hsa, 0, width, (w0 == 0 && w1 > 0 && w1 < width) ? w1 : 0, &a);
+    int sw0, sw1;
+    window_span(v, line, base_w, &sw0, &sw1);
+    int full = sw0 == 0 && sw1 == base_w;              /* (the HUD bar spans the screen) */
+    int w0 = full && extra_columns > 0 ? 0 : center + sw0;
+    int w1 = full && extra_columns > 0 ? out_w : center + sw1;
+    scroll_plane(v, line, tb, hsb, 1, out_w, base_w, center, 0, &b);
+    scroll_plane(v, line, ta, hsa, 0, out_w, base_w, center, (sw0 == 0 && sw1 > 0 && sw1 < base_w) ? sw1 : 0, &a);
+    int lastw = (base_w >> 3) - 1;
     for (int x = w0; x < w1; x++) {
-        uint16_t e = vword(v, tw + (uint32_t)(((line >> 3) * wcells + (x >> 3)) << 1));
-        int c = tile_pixel(v, e, x & 7, line & 7);
+        int sx = x - center;
+        int col = sx < 0 ? 0 : sx >> 3;                  /* (the side columns copy the HUD's edge) */
+        if (full && extra_columns > 0 && col > lastw) col = lastw;
+        uint16_t e = vword(v, tw + (uint32_t)(((line >> 3) * wcells + col) << 1));
+        int c = tile_pixel(v, e, sx & 7, line & 7);
         a.col[x] = (uint8_t)(c ? (((e >> 13) & 3) << 4) | c : 0);
         a.pri[x] = (uint8_t)(e >> 15);
     }
-    sprites(v, line, width, &s);
-    for (int x = 0; x < width; x++) {
+    sprites(v, line, out_w, center, &s);
+    for (int x = 0; x < out_w; x++) {
+        int sx = x - center;
         uint8_t c = 0;
         if (s.col[x] && s.pri[x]) c = s.col[x];
         else if (a.col[x] && a.pri[x]) c = a.col[x];
@@ -146,38 +185,79 @@ static void draw_line(const mdrt_vdp *v, int line, uint16_t *o, uint8_t *idx)
         else if (s.col[x]) c = s.col[x];
         else if (a.col[x]) c = a.col[x];
         else if (b.col[x]) c = b.col[x];
-        if (x < 8 && (v->s.reg[0] & 0x20)) c = 0;         /* R0 LCB: the left column blanked */
+        if (sx >= 0 && sx < 8 && (v->s.reg[0] & 0x20)) c = 0; /* R0 LCB: the left column blanked */
         o[x] = c ? v->s.cram[c] : back;
         if (idx) idx[x] = c;
     }
 }
 
-void mdrt_vdp_render(const mdrt_vdp *v, uint16_t *out, int pitch) { mdrt_vdp_render_lines(v, out, pitch, 0, mdrt_vdp_height(v)); }
-
-void mdrt_vdp_render_lines(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to)
+void mdrt_vdp_render_lines_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to, int extra_columns)
 {
     int height = mdrt_vdp_height(v);
     if (from < 0) from = 0;
     if (to > height) to = height;
-    for (int line = from; line < to; line++) draw_line(v, line, out + line * pitch, NULL);
+    for (int line = from; line < to; line++) draw_line(v, line, extra_columns, out + line * pitch, NULL);
+}
+
+void mdrt_vdp_render_lines(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to)
+{
+    mdrt_vdp_render_lines_wide(v, out, pitch, from, to, 0);
+}
+
+void mdrt_vdp_render(const mdrt_vdp *v, uint16_t *out, int pitch) { mdrt_vdp_render_lines(v, out, pitch, 0, mdrt_vdp_height(v)); }
+
+void mdrt_vdp_render_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns)
+{
+    mdrt_vdp_render_lines_wide(v, out, pitch, 0, mdrt_vdp_height(v), extra_columns);
 }
 
 /* ---- the beam: a frame drawn a line at a time ------------------------------------------------ */
 
 #define HBLANK_MCLKS 860                                  /* a line's horizontal blank, from its start */
 
+static uint8_t *beam_idx(mdrt_vdp_beam *b) { return b->extra > 0 ? b->widx : b->idx; }
+
+/* keep the active-width line (idx and the narrow picture) in step with a wide line */
+static void sync_narrow(mdrt_vdp_beam *b, int line)
+{
+    if (b->extra <= 0) return;
+    const mdrt_vdp *v = b->v;
+    int base_w = mdrt_vdp_width(v), out_w = output_width(v, b->extra);
+    int center = (out_w - base_w) / 2;
+    memcpy(b->idx, b->widx + center, (size_t)base_w);
+    if (b->narrow) {
+        const uint16_t *src = b->out + line * b->pitch + center;
+        uint16_t *dst = b->narrow + line * b->narrow_pitch;
+        memcpy(dst, src, (size_t)base_w * sizeof *dst);
+    }
+}
+
 static void recolour(mdrt_vdp_beam *b, int line)
 {
     const mdrt_vdp *v = b->v;
+    int width = output_width(v, b->extra);
     uint16_t *o = b->out + line * b->pitch, back = v->s.cram[v->s.reg[7] & 0x3F];
-    for (int x = 0; x < mdrt_vdp_width(v); x++) o[x] = b->idx[x] ? v->s.cram[b->idx[x]] : back;
+    uint8_t *idx = beam_idx(b);
+    for (int x = 0; x < width; x++) o[x] = idx[x] ? v->s.cram[idx[x]] : back;
+    sync_narrow(b, line);
 }
 
 static void blank(mdrt_vdp_beam *b, int line, int from, int to)
 {
     const mdrt_vdp *v = b->v;
+    int width = output_width(v, b->extra);
+    if (from < 0) from = 0;
+    if (to > width) to = width;
     uint16_t *o = b->out + line * b->pitch, back = v->s.cram[v->s.reg[7] & 0x3F];
-    for (int x = from; x < to; x++) { o[x] = back; b->idx[x] = 0; }
+    uint8_t *idx = beam_idx(b);
+    for (int x = from; x < to; x++) { o[x] = back; idx[x] = 0; }
+    sync_narrow(b, line);
+}
+
+static void beam_draw_line(mdrt_vdp_beam *b, int line)
+{
+    draw_line(b->v, line, b->extra, b->out + line * b->pitch, beam_idx(b));
+    sync_narrow(b, line);
 }
 
 /* a write in the line last drawn, at b->now: the oracle's rules (docs/HARDWARE.md, 2026-10-16) */
@@ -190,23 +270,26 @@ static void beam_hook(void *user, int what, unsigned changed)
     uint32_t start = mdrt_vdp_line_start(v, line);
     if (b->now < start || b->now - start >= MDRT_LINE_MCLKS_VDP) return;
     uint32_t offset = b->now - start;
-    int disp = v->s.reg[1] & 0x40, width = mdrt_vdp_width(v);
+    int disp = v->s.reg[1] & 0x40;
+    int base_w = mdrt_vdp_width(v), out_w = output_width(v, b->extra);
+    int center = (out_w - base_w) / 2;
     if (what >= 64) {                                     /* CRAM: recoloured */
         if (offset <= HBLANK_MCLKS && (disp || what - 64 == (v->s.reg[7] & 0x3F))) recolour(b, line);
     } else if (what == 7) {                               /* the backdrop: recoloured */
         if ((changed & 0x3F) && offset <= HBLANK_MCLKS) recolour(b, line);
     } else if (what >= 2 && what <= 4) {                  /* a name table: drawn again */
-        if (disp && offset <= HBLANK_MCLKS) draw_line(v, line, b->out + line * b->pitch, b->idx);
+        if (disp && offset <= HBLANK_MCLKS) beam_draw_line(b, line);
     } else if (what == 1 && (changed & 0x40)) {           /* the display on or off */
-        if (offset <= HBLANK_MCLKS) { draw_line(v, line, b->out + line * b->pitch, b->idx); return; }
+        if (offset <= HBLANK_MCLKS) { beam_draw_line(b, line); return; }
         int px = (int)(offset - HBLANK_MCLKS) / ((v->s.reg[12] & 1) ? 8 : 10) + 16;
-        if (px >= width) return;
-        if (disp) { draw_line(v, line, b->out + line * b->pitch, b->idx); blank(b, line, 0, px); }
-        else blank(b, line, px, width);
+        if (px >= base_w) return;
+        int ax = center + px;
+        if (disp) { beam_draw_line(b, line); blank(b, line, 0, ax); }
+        else blank(b, line, ax, out_w);
     }
 }
 
-void mdrt_vdp_beam_start(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch)
+static void beam_start(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns)
 {
     b->v = v;
     b->out = out;
@@ -214,14 +297,34 @@ void mdrt_vdp_beam_start(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch
     b->drawn = 0;
     b->now = 0;
     b->quiet = 0;
+    b->extra = clamp_extra(extra_columns);
+    b->narrow = NULL;
+    b->narrow_pitch = 0;
     memset(b->idx, 0, sizeof b->idx);
+    memset(b->widx, 0, sizeof b->widx);
     mdrt_vdp_set_write_hook(v, beam_hook, b);
+}
+
+void mdrt_vdp_beam_start(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch)
+{
+    beam_start(b, v, out, pitch, 0);
+}
+
+void mdrt_vdp_beam_start_wide(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns)
+{
+    beam_start(b, v, out, pitch, extra_columns);
+}
+
+void mdrt_vdp_beam_set_narrow(mdrt_vdp_beam *b, uint16_t *out, int pitch)
+{
+    b->narrow = out;
+    b->narrow_pitch = pitch;
 }
 
 void mdrt_vdp_beam_line(mdrt_vdp_beam *b)
 {
     if (b->drawn >= mdrt_vdp_height(b->v)) return;
-    if (!b->quiet) draw_line(b->v, b->drawn, b->out + b->drawn * b->pitch, b->idx);
+    if (!b->quiet) beam_draw_line(b, b->drawn);
     b->drawn++;
 }
 

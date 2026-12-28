@@ -1559,7 +1559,7 @@ void Crate(uint16_t obj)
         if (dec_neg(obj + 0x48)) gone(obj);
         return;
     }
-    if (!ge(obj + O_X, 0x80)) { gone(obj); return; }
+    if (!ge(obj + O_X, wide_left())) { gone(obj); return; }
     if (rd16(obj + O_VITALITY) & 0x8000) crate_burst(obj);
 }
 
@@ -1567,7 +1567,7 @@ void Crate(uint16_t obj)
  * raising it, pushing, lowering, waiting (the table at $5895E); gone with it left of x $70. */
 void Lifter(uint16_t obj)
 {
-    if (rd16(obj + O_STATE) && !ge(obj + O_X, 0x70)) {
+    if (rd16(obj + O_STATE) && !ge(obj + O_X, (uint16_t)(wide_left() - 0x10))) {
         gone(obj);
         wr16(0xDFA2, 0x1000);
         return;
@@ -1686,7 +1686,7 @@ static void stack_block_broken(uint16_t obj)
  * or falling (the table at $58B56). */
 void StackBlock(uint16_t obj)
 {
-    if (!ge(obj + O_X, 0x80)) { gone(obj); return; }
+    if (!ge(obj + O_X, wide_left())) { gone(obj); return; }
     if (rd16(obj + O_VITALITY) & 0x8000) { stack_block_broken(obj); return; }
     call_object(rom32(0x058B56 + (uint32_t)(int16_t)rd16(obj + O_STATE)), obj);
 }
@@ -4948,11 +4948,11 @@ void GrapplerFrame(uint16_t obj)
             if (!ge(obj + O_Y, 0x88)) wr16(obj + O_Y, 0x8A);
             wr8(obj + 0x5D, rd8(obj + 0x5D) & 0xFC);
             if (!bit8(obj + 0x5C, 2)) {
-                if (!ge(obj + O_X, 0x8C)) {
-                    wr16(obj + O_X, 0x8E);
+                if (!ge(obj + O_X, wide_left_in(0xC))) {
+                    wr16(obj + O_X, (uint16_t)(wide_left_in(0xC) + 2));
                     set8(obj + 0x5D, 1);
-                } else if (ge(obj + O_X, 0x194)) {
-                    wr16(obj + O_X, 0x192);
+                } else if (ge(obj + O_X, wide_right_in(0x2C))) {
+                    wr16(obj + O_X, (uint16_t)(wide_right_in(0x2C) - 2));
                     set8(obj + 0x5D, 0);
                 }
             }
@@ -5323,7 +5323,7 @@ void GrapplerDecide(uint16_t obj)
                 return;
             }
         }
-        if (ge(obj + O_X, 0x188) || !ge(obj + O_X, 0x98)) { grappler_stand(obj); return; }
+        if (ge(obj + O_X, wide_right_in(0x38)) || !ge(obj + O_X, wide_left_in(0x18))) { grappler_stand(obj); return; }
         if ((int16_t)(uint16_t)(d - 0x60) >= 0) { grappler_guard(obj); return; }
         grappler_walk(obj, dx);
         return;

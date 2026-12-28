@@ -216,7 +216,7 @@ void FlyerStart(uint16_t obj)
     wr16(obj + 0x4A, r & 1);
     uint16_t f = rd16(v_gameFrames);
     wr16(obj + O_Y, (uint16_t)((f & 0x3F) + 0xA0));
-    wr16(obj + O_X, (f & 2) ? 0x80 : 0x1C0);
+    wr16(obj + O_X, (f & 2) ? wide_left() : wide_right());
 }
 
 /* loc_037A34: a dart in direction `dir` (a speed table's offset); the look by its way */
@@ -735,10 +735,10 @@ void WormStart(uint16_t obj)
     wr16(obj + 0x1C, 2);
     wr16(obj + O_Y, 0x88);
     if (r & 2) {
-        wr16(obj + O_X, 0xB0);
+        wr16(obj + O_X, wide_left_in(0x30));
         wr16(obj + 0x4E, 0);
     } else {
-        wr16(obj + O_X, 0x190);
+        wr16(obj + O_X, wide_right_in(0x30));
         wr16(obj + 0x4E, 1);
     }
 }
@@ -887,7 +887,7 @@ static void worm_gone(uint16_t obj)
 void WormSway(uint16_t obj)
 {
     if (worm_ended(obj)) return;
-    if ((int16_t)(rd16(obj + O_X) - 0x200) >= 0 || (int16_t)(rd16(obj + O_X) - 0x40) < 0) {
+    if ((int16_t)(rd16(obj + O_X) - (uint16_t)(wide_right() + 0x40)) >= 0 || (int16_t)(rd16(obj + O_X) - (uint16_t)(wide_left() - 0x40)) < 0) {
         worm_gone(obj);
         return;
     }

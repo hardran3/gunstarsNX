@@ -466,7 +466,7 @@ void PelletAimed(uint16_t obj)
     uint16_t st = rd16(obj + O_STATE);
     if (st == 2) {
         int16_t x = (int16_t)rd16(obj + O_X), y = (int16_t)rd16(obj + O_Y);
-        if (x - 0x1C0 >= 0 || x - 0x80 < 0 || y - 0x98 < 0 || y - 0x160 >= 0) {
+        if (x - (int16_t)wide_right() >= 0 || x - (int16_t)wide_left() < 0 || y - 0x98 < 0 || y - 0x160 >= 0) {
             wr16(obj + O_FLAGS, 0x1000);
             return;
         }
@@ -519,7 +519,7 @@ void Bolt(uint16_t obj)
     uint16_t st = rd16(obj + O_STATE);
     if (st == 2) {
         int16_t x = (int16_t)rd16(obj + O_X);
-        if (x - 0x1C0 >= 0 || x - 0x80 < 0) {
+        if (x - (int16_t)wide_right() >= 0 || x - (int16_t)wide_left() < 0) {
             wr16(obj + O_FLAGS, 0x1000);
             return;
         }

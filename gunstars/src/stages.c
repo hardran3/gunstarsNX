@@ -4009,7 +4009,7 @@ void Spawn1F0(void)
     if (!SlotFreeLow(&a)) return;
     wr16(a + O_TYPE, 0x1F0);
     wr16(a + 6, 0x8000);
-    wr16(a + O_X, 0x1C0);
+    wr16(a + O_X, wide_right());
     wr16(a + O_Y, 0x110);
 }
 

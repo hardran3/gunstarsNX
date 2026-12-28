@@ -85,6 +85,12 @@ the version register's PAL bit; V30 when register 1 asks for it); `c.fm_gain` an
 set the mixer's balance in 1/32768ths (0 keeps the defaults, fitted to the oracle; consoles
 differ by model).
 
+Widescreen: `mdrt_set_wide(m, extra_columns)` (off by default) draws H40 with `extra_columns`
+extra columns each side (10 gives 400x224, the original 320x224 centred at x + 40); H32 stays
+256 wide. The VDP's timing, HV counter, states, traces and netplay identity stay at the active
+width, and the platform's `present` callback gets the wide width and pitch. `mdrt_wide(m)` reads
+the setting. Call it between frames, or before the first.
+
 ## Threads
 
 Everything runs on the game's thread: the bus functions, `mdrt_wait_vblank`, the sound tick, and

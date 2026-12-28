@@ -183,7 +183,7 @@ void Shard588(uint16_t obj)
         add32(obj + 0x1C, 0x4000);
         return;
     }
-    if (!below(obj + O_Y, 0x12C) || !below(obj + O_X, 0x1A0)) {
+    if (!below(obj + O_Y, 0x12C) || !below(obj + O_X, wide_right_in(0x20))) {
         next(obj, 4);
         wr32(obj + 0x1C, 0xFFFD8000);
         wr32(obj + 0x18, asr32(neg32(rd32(obj + 0x18)), 2));
@@ -379,11 +379,11 @@ void Boss58CThink(uint16_t obj)
 {
     if (rd16(obj + O_STATE)) {
         if (bit8(obj + 0x5C, 2)) {
-            if (below(obj + O_X, 0xB0)) {
-                wr16(obj + O_X, 0xB2);
+            if (below(obj + O_X, wide_left_in(0x30))) {
+                wr16(obj + O_X, (uint16_t)(wide_left_in(0x30) + 2));
                 wr32(obj + 0x18, 0);
-            } else if (!below(obj + O_X, 0x190)) {
-                wr16(obj + O_X, 0x18E);
+            } else if (!below(obj + O_X, wide_right_in(0x30))) {
+                wr16(obj + O_X, (uint16_t)(wide_right_in(0x30) - 2));
                 wr32(obj + 0x18, 0);
             }
         }
@@ -439,7 +439,7 @@ void Boss58CStep00(uint16_t obj)
     wr8(obj + 0x21, 0x20);
     wr32(obj + 0x28, 0xF010D828);
     wr16(obj + O_Y, 0x100);
-    wr16(obj + O_X, 0x200);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x40));
     uint32_t list = 0x05E7AA;
     NextJob(&list);
     wr16(0xCBC0 + O_TYPE, 0x598);
@@ -471,7 +471,7 @@ void Boss58CStep04(uint16_t obj)
 /* $05E7FA. Step $48: walking in until x $190; then stops, $80 frames. */
 void Boss58CStep48(uint16_t obj)
 {
-    if (!below(obj + O_X, 0x190)) return;
+    if (!below(obj + O_X, wide_right_in(0x30))) return;
     next(obj, 4);
     look(obj, 0x0E2F98);
     look(B58C_TOP, 0x0E40E2);
@@ -1123,7 +1123,7 @@ void Hand59CStep04(uint16_t obj)
 void Hand59CStep08(uint16_t obj)
 {
     wr32(obj + 0x1C, rd32(obj + 0x1C) - sx(rom16(0x05F300 + sx(rd16(AGGRESSION)))));
-    if (below(obj + O_Y, 0xA0) || below(obj + O_X, 0x88) || !below(obj + O_X, 0x1B8)) {
+    if (below(obj + O_Y, 0xA0) || below(obj + O_X, wide_left_in(8)) || !below(obj + O_X, wide_right_in(8))) {
         wr32(obj + 0x18, 0);
         wr32(obj + 0x1C, 0x8000);
         uint16_t a0 = rd16(obj + 0x40);
@@ -1479,11 +1479,11 @@ void Boss5B4Think(uint16_t obj)
         Boss5B4Beaten(obj);
     } else {
         wr8(obj + 0x5D, rd8(obj + 0x5D) & 0xFC);
-        if (!below(obj + O_X, 0x1A0)) {
-            wr16(obj + O_X, 0x19E);
+        if (!below(obj + O_X, wide_right_in(0x20))) {
+            wr16(obj + O_X, (uint16_t)(wide_right_in(0x20) - 2));
             set8(obj + 0x5D, 0);
-        } else if (below(obj + O_X, 0xA0)) {
-            wr16(obj + O_X, 0xA2);
+        } else if (below(obj + O_X, wide_left_in(0x20))) {
+            wr16(obj + O_X, (uint16_t)(wide_left_in(0x20) + 2));
             set8(obj + 0x5D, 1);
         }
         int caught = 0;
@@ -2831,7 +2831,7 @@ void Orb5D4Think(uint16_t obj)
     }
     if (!(rd16(obj + 0x1C) & 0x8000) ? !below(obj + O_Y, 0x150) : below(obj + O_Y, 0x90))
         wr32(obj + 0x1C, neg32(rd32(obj + 0x1C)));
-    if (!(rd16(obj + 0x18) & 0x8000) ? !below(obj + O_X, 0x1B0) : below(obj + O_X, 0x90))
+    if (!(rd16(obj + 0x18) & 0x8000) ? !below(obj + O_X, wide_right_in(0x10)) : below(obj + O_X, wide_left_in(0x10)))
         wr32(obj + 0x18, neg32(rd32(obj + 0x18)));
     call_object(0x060A56 + sx(rom16(0x060A20 + sx(rd16(obj + O_STATE)))), obj);
 }
@@ -2969,7 +2969,7 @@ void Orb5D4Step04(uint16_t obj)
 {
     Orb5D4Blink(obj);
     add16(obj + 0x48, 6);
-    if (!below(obj + O_X, 0x190) && !below(obj + O_Y, 0x118)) next(obj, 2);
+    if (!below(obj + O_X, wide_right_in(0x30)) && !below(obj + O_Y, 0x118)) next(obj, 2);
     orb_swing(obj, 0x1A0);
 }
 
@@ -2978,7 +2978,7 @@ void Orb5D4Step06(uint16_t obj)
 {
     Orb5D4Blink(obj);
     add16(obj + 0x48, (uint16_t)-6);
-    if (below(obj + O_X, 0xB0) && !below(obj + O_Y, 0x118)) {
+    if (below(obj + O_X, wide_left_in(0x30)) && !below(obj + O_Y, 0x118)) {
         if (dec(obj + 0x4A)) {
             Orb5D4Home(obj);
             return;
@@ -3163,13 +3163,13 @@ void Chain5E8(uint16_t obj)
         d2 += 1;
         wr16(obj + O_Y, 0x150);
     }
-    if (below(obj + O_X, 0x90)) {
+    if (below(obj + O_X, wide_left_in(0x10))) {
         d2 += 2;
-        wr16(obj + O_X, 0x90);
+        wr16(obj + O_X, wide_left_in(0x10));
     }
-    if (!below(obj + O_X, 0x1B0)) {
+    if (!below(obj + O_X, wide_right_in(0x10))) {
         d2 += 4;
-        wr16(obj + O_X, 0x1B0);
+        wr16(obj + O_X, wide_right_in(0x10));
     }
     set8(obj + O_FLAGS, 7);
     if (d2) {
@@ -3229,7 +3229,7 @@ void Homer5F0(uint16_t obj)
         return;
     }
     if ((rd16(obj + O_VITALITY) & 0x8000) || bit8(obj + 0x22, 4) || !below(obj + O_Y, 0x150)
-        || below(obj + O_X, 0x90) || !below(obj + O_X, 0x1B0)) {
+        || below(obj + O_X, wide_left_in(0x10)) || !below(obj + O_X, wide_right_in(0x10))) {
         wr16(obj + O_TYPE, 0x354);
         wr16(obj + O_STATE, 0);
         wr8(obj + 0x21, 0);
@@ -3275,8 +3275,8 @@ void Trail5F4(uint16_t obj)
  * ($563AC, type $104). */
 void Shot5F8(uint16_t obj)
 {
-    if (!(rd16(obj + O_VITALITY) & 0x8000) && !bit8(obj + 0x22, 4) && below(obj + O_X, 0x1A8)
-        && !below(obj + O_X, 0x98)) return;
+    if (!(rd16(obj + O_VITALITY) & 0x8000) && !bit8(obj + 0x22, 4) && below(obj + O_X, wide_right_in(0x18))
+        && !below(obj + O_X, wide_left_in(0x18))) return;
     wr32(obj + 0x18, neg32(asr32(rd32(obj + 0x18), 2)));
     wr16(obj + O_TYPE, 0x104);
     wr32(obj + 0x48, 0x0563AC);
@@ -3356,7 +3356,7 @@ void Wave5E4Step02(uint16_t obj)
 {
     uint16_t s, t;
     BlastSound8();
-    if (!below(obj + O_X, 0x1A8) || below(obj + O_X, 0x98)) {
+    if (!below(obj + O_X, wide_right_in(0x18)) || below(obj + O_X, wide_left_in(0x18))) {
         next(obj, 2);
         wr32(obj + 0x18, 0);
         wr16(obj + 0x48, 0x20);
@@ -3760,7 +3760,7 @@ void Scene614Step22(uint16_t obj)
 void Scene614Step24(uint16_t obj)
 {
     add16(SCENE_A4 + O_X, 1);
-    if (below(SCENE_A4 + O_X, 0x1E0)) return;
+    if (below(SCENE_A4 + O_X, (uint16_t)(wide_right() + 0x20))) return;
     next(obj, 2);
     wr16(obj + 0x48, 0x40);
     look(SCENE_A3, 0x0E5F8C);
@@ -3782,7 +3782,7 @@ void Scene614Step26(uint16_t obj)
         if (!SlotFreeHigh(&s, &t)) return;
         wr16(s + O_TYPE, 0x618);
         wr16(s + 6, 0x1C);
-        wr16(s + O_X, 0x200);
+        wr16(s + O_X, (uint16_t)(wide_right() + 0x40));
         wr16(s + O_Y, 0x14D);
     } while (d7-- != 0);
 }
@@ -3795,7 +3795,7 @@ void Scene614Step28(uint16_t obj)
     wr16(v_shakeSprites, 6);
     wr16(v_shakePlane, 6);
     if (below(SCENE_A4 + O_X, 0x120)) set8(SCENE_A3 + 0x0E, 3);
-    if (below(SCENE_A4 + O_X, 0x70)) {
+    if (below(SCENE_A4 + O_X, (uint16_t)(wide_left() - 0x10))) {
         next(obj, 4);
         wr16(obj + 0x48, 0x40);
         return;
@@ -3881,7 +3881,7 @@ void Actor618Step00(uint16_t obj)
 void Actor618Step04(uint16_t obj)
 {
     next(obj, 4);
-    wr16(obj + O_X, 0x1E0);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x20));
     wr16(obj + O_Y, 0x14D);
     wr16(obj + 0x18, 0xFFFE);
 }

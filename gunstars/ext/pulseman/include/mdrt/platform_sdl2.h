@@ -93,6 +93,9 @@ typedef struct mdrt_sdl_options {
     const char *title;
     int scale;                  /* window size in multiples of the picture (0: the settings', or 3) */
     int aspect;                 /* 1: 4:3 for this run (0: the settings' aspect) */
+    /* Switch widescreen: nonzero while the picture should be wide (gameplay), asked on the game
+     * thread between frames with whether video.widescreen is on; NULL: always when on */
+    int (*wide_gameplay)(int enabled, void *user);
     const char *sram_path;      /* the save RAM's file (NULL: not kept) */
     const char *app;            /* the name screenshots begin with (NULL: "screenshot") */
     const char *settings_path;  /* the settings file (NULL: settings.ini in the working directory) */

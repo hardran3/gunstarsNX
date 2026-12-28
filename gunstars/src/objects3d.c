@@ -1238,7 +1238,7 @@ static void deck_hatch(void)
     wr16(slot + O_FLAGS, 0xC080);
     wr16(slot + 0x0E, 0x828E);
     wr32(slot + 0x08, 0x0E0954);
-    wr16(slot + O_X, 0x80);
+    wr16(slot + O_X, wide_left());
     wr16(slot + O_Y, 0xF8);
     wr16(0x9844, slot);
 }
@@ -1670,13 +1670,13 @@ void DeckBoss(uint16_t obj)
     wr16(obj + 0x4C, rd16(obj + 0x4C) & 0xFFE3);
     if ((int16_t)(rd16(obj + O_Y) - 0x150) >= 0) wr8(obj + 0x4D, (uint8_t)(rd8(obj + 0x4D) | 0x10));
     if (!bit8(obj + 0x4D, 5)) return;
-    if ((int16_t)(rd16(obj + O_X) - 0x1B0) >= 0) {
-        wr16(obj + O_X, 0x1AE);
+    if ((int16_t)(rd16(obj + O_X) - wide_right_in(0x10)) >= 0) {
+        wr16(obj + O_X, (uint16_t)(wide_right_in(0x10) - 2));
         wr8(obj + 0x4D, (uint8_t)(rd8(obj + 0x4D) | 8));
         return;
     }
-    if ((int16_t)(rd16(obj + O_X) - 0x90) < 0) {
-        wr16(obj + O_X, 0x92);
+    if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x10)) < 0) {
+        wr16(obj + O_X, (uint16_t)(wide_left_in(0x10) + 2));
         wr8(obj + 0x4D, (uint8_t)(rd8(obj + 0x4D) | 4));
     }
 }
