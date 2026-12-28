@@ -309,7 +309,8 @@ void connect_once(bool allow_sm_release)
                     g_base = static_cast<uint8_t *>(shmemGetAddr(&g_memory));
                     g_mapped = true;
                 } else {
-                    svcCloseHandle(mem);
+                    shmemClose(&g_memory);
+                    memset(&g_memory, 0, sizeof g_memory);
                 }
             }
         }
@@ -443,6 +444,25 @@ extern "C" int gunstars_saltynx_docked(int real_docked)
         return real;
     }
     return r->is_docked ? 1 : 0;
+}
+
+extern "C" void gunstars_saltynx_shutdown(void)
+{
+    if (g_mapped) {
+        shmemClose(&g_memory);
+        g_mapped = false;
+    } else if (g_memory.handle != INVALID_HANDLE) {
+        memset(&g_memory, 0, sizeof g_memory);
+    }
+    g_base = nullptr;
+    g_block = nullptr;
+    g_reverse = nullptr;
+    g_adopted_reverse = nullptr;
+    g_logged_ready = false;
+    g_logged_failure = false;
+    g_attempts = 0;
+    g_reverse_retry_tick = 0;
+    g_last_block = nullptr;
 }
 
 extern "C" void gunstars_saltynx_frame(uint32_t width, uint32_t height)

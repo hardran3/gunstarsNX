@@ -390,6 +390,8 @@ static struct up_call up_call;
 static int up_inited, up_active, up_ready[3];
 static int up_nw = -1;
 static unsigned up_gen, up_done;
+static pthread_t up_threads[UP_MAX_WORKERS];
+static int up_thread_n, up_quit;
 
 /* take the next rows of the frame; the three cores share them as they get free */
 static int up_take(int *y0, int *y1)
@@ -415,7 +417,8 @@ static void *up_worker(void *arg)
     if (up_ready[id] != 1) { pthread_mutex_unlock(&up_mu); return NULL; }
     unsigned seen = 0;
     for (;;) {
-        while (up_gen == seen) pthread_cond_wait(&up_go, &up_mu);
+        while (up_gen == seen && !up_quit) pthread_cond_wait(&up_go, &up_mu);
+        if (up_quit) break;
         seen = up_gen;
         void (*fn)(const void *, int, int) = up_call.fn;
         const void *ctx = up_call.ctx;
@@ -432,6 +435,7 @@ static void *up_worker(void *arg)
         if (++up_done == (unsigned)up_active) pthread_cond_signal(&up_done_cv);
         pthread_mutex_unlock(&up_mu);
     }
+    return NULL;
 }
 
 static void parallel_rows(void (*fn)(const void *, int, int), const void *ctx, int h)
@@ -442,7 +446,7 @@ static void parallel_rows(void (*fn)(const void *, int, int), const void *ctx, i
         for (int id = 1; id <= UP_MAX_WORKERS; id++) {
             pthread_t t;
             if (pthread_create(&t, NULL, up_worker, (void *)(intptr_t)id) != 0) continue;
-            pthread_detach(t);
+            up_threads[up_thread_n++] = t;
             pthread_mutex_lock(&up_mu);
             while (!up_ready[id]) pthread_cond_wait(&up_ready_cv, &up_mu);
             int ok = up_ready[id] == 1;
@@ -478,6 +482,30 @@ static void parallel_rows(void (*fn)(const void *, int, int), const void *ctx, i
 static void parallel_rows(void (*fn)(const void *, int, int), const void *ctx, int h)
 {
     fn(ctx, 0, h);
+}
+
+void mdrt_upscale_shutdown(void) {}
+#endif
+
+#ifdef __SWITCH__
+/* stop the worker threads and wait for them before exit (left running, they keep stacks
+ * that the homebrew loader reuses for hbmenu) */
+void mdrt_upscale_shutdown(void)
+{
+    if (!up_inited) return;
+    pthread_mutex_lock(&up_mu);
+    up_quit = 1;
+    pthread_cond_broadcast(&up_go);
+    pthread_mutex_unlock(&up_mu);
+    for (int i = 0; i < up_thread_n; i++) pthread_join(up_threads[i], NULL);
+    up_thread_n = 0;
+    up_active = 0;
+    up_nw = -1;
+    up_gen = 0;
+    up_done = 0;
+    for (int i = 0; i < 3; i++) up_ready[i] = 0;
+    up_quit = 0;
+    up_inited = 0;
 }
 #endif
 

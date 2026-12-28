@@ -33,6 +33,7 @@ int native_hal_load(const uint8_t *in, size_t size);
  * blank code has run (at_main: MainLoop's) */
 void native_states_init(mdrt *m);
 void native_states_forget(void);
+void native_states_free(void);
 void native_states_options(long save_frame, const char *save_path, const char *load_path, long load_at, const char *load_at_path);
 void native_states_wait(int at_main);
 /* a state's bytes are gunstar's (its parts' sizes; mdrt_state_fits checks the rest): NULL, or why

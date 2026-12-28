@@ -16,6 +16,8 @@ void gunstars_saltynx_init(void);
 void gunstars_saltynx_frame(uint32_t width, uint32_t height);
 /* The docked flag to obey: the real mode, unless ReverseNX-RT chose a fake one. */
 int gunstars_saltynx_docked(int real_docked);
+/* Unmap and close the SaltyNX shared page at exit. Safe to call more than once. */
+void gunstars_saltynx_shutdown(void);
 #endif
 
 #ifdef __cplusplus

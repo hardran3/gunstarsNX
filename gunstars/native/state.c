@@ -137,6 +137,17 @@ void native_states_forget(void)
     pending[0] = 0;
 }
 
+/* the rewind's states freed at exit (the homebrew loader reuses this process) */
+void native_states_free(void)
+{
+    for (int i = 0; i < REWIND_STATES; i++) {
+        free(ring[i].buf);
+        ring[i].buf = NULL;
+        ring[i].len = ring[i].cap = 0;
+    }
+    ring_first = ring_n = 0;
+}
+
 void native_states_options(long frame, const char *save, const char *load, long at, const char *at_path)
 {
     save_frame = frame;

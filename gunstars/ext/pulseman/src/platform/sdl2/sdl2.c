@@ -3754,11 +3754,28 @@ static void net_begin(sdl *s)
 static void switch_mode_poll(sdl *s)
 {
     static Uint32 next;
+    static int last_real = -1, last_docked = -1, last_tw = -1, last_th = -1, last_w = -1, last_h = -1;
+    static int last_pm = -1;
+    static s32 last_dw = -1, last_dh = -1;
     if (!s->win) return;
     Uint32 now = SDL_GetTicks();
     if ((Sint32)(next - now) > 0) return;
     next = now + 100;
-    int docked = gunstars_saltynx_docked(appletGetOperationMode() == AppletOperationMode_Console);
+    /* ask for the 460.8 MHz handheld GPU profile (384 MHz if refused); docking keeps its own */
+    gunstars_clock_set(1);
+    int op_docked = appletGetOperationMode() == AppletOperationMode_Console;
+    s32 dw = 0, dh = 0;
+    Result drc = appletGetDefaultDisplayResolution(&dw, &dh);
+    int have_disp = R_SUCCEEDED(drc) && dw > 0 && dh > 0;
+    /* (applet and display can report docked on a handheld console: use the APM performance mode) */
+    ApmPerformanceMode pm = ApmPerformanceMode_Normal;
+    Result prc = apmGetPerformanceMode(&pm);
+    if (R_FAILED(prc)) {
+        pm = appletGetPerformanceMode();
+        prc = MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    }
+    int real = R_SUCCEEDED(prc) ? (pm == ApmPerformanceMode_Boost) : (have_disp ? (dw > 1280 || dh > 720) : op_docked);
+    int docked = gunstars_saltynx_docked(real);
     int tw = docked ? 1920 : 1280, th = docked ? 1080 : 720;
     int w = 0, h = 0;
     SDL_GetWindowSize(s->win, &w, &h);
@@ -3766,11 +3783,16 @@ static void switch_mode_poll(sdl *s)
         SDL_SetWindowSize(s->win, tw, th);
         set_vsync(s);                                    /* (the swap's surface is new: set the interval again) */
         s->redraw = 1;
+        SDL_GetWindowSize(s->win, &w, &h);
     }
-    /* (the MMPX and xBR upscalers need more GPU: ask for the 460 MHz handheld profile) */
-    int heavy = s->upscale == MDRT_UPSCALE_MMPX2X || s->upscale == MDRT_UPSCALE_MMPX4X
-             || s->upscale == MDRT_UPSCALE_XBR2X || s->upscale == MDRT_UPSCALE_XBR3X || s->upscale == MDRT_UPSCALE_XBR4X;
-    gunstars_clock_set(heavy);
+    if (real != last_real || docked != last_docked || tw != last_tw || th != last_th || w != last_w || h != last_h
+        || dw != last_dw || dh != last_dh || (int)pm != last_pm) {
+        fprintf(stderr, "[switch] mode: applet %s, display %ldx%ld (rc 0x%x), apm %d (rc 0x%x), real %s, game %s, target %dx%d, window %dx%d\n",
+                op_docked ? "docked" : "handheld", (long)dw, (long)dh, (unsigned)drc,
+                (int)pm, (unsigned)prc, real ? "docked" : "handheld", docked ? "docked" : "handheld", tw, th, w, h);
+        last_real = real; last_docked = docked; last_tw = tw; last_th = th; last_w = w; last_h = h;
+        last_dw = dw; last_dh = dh; last_pm = (int)pm;
+    }
 }
 #endif
 
@@ -3813,7 +3835,12 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     switch_pin_current(0);                               /* (render and event loop on core 0) */
     SDL_SetHint(SDL_HINT_THREAD_STACK_SIZE, "1048576");   /* (the game thread and capture thread get 1 MB) */
 #endif
+#ifdef __SWITCH__
+    /* (our own audio driver: no SDL audio subsystem to initialize or close) */
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+#else
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+#endif
     settings_load(s);
 #ifdef __SWITCH__
     gunstars_saltynx_init();
@@ -3955,8 +3982,18 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     if (s->thread) {                                      /* give the game a moment to stop */
         for (int i = 0; i < 200 && !SDL_AtomicGet(&s->done); i++) SDL_Delay(10);
         stopped = SDL_AtomicGet(&s->done);
+#ifdef __SWITCH__
+        /* (the homebrew loader reuses this process: no thread may outlive the NRO) */
+        if (!stopped) {
+            fprintf(stderr, "switch: game thread still stopping; waiting\n");
+            for (int i = 0; i < 800 && !SDL_AtomicGet(&s->done); i++) SDL_Delay(10);
+        }
+        SDL_WaitThread(s->thread, NULL);
+        stopped = 1;
+#else
         if (stopped) SDL_WaitThread(s->thread, NULL);
         else SDL_DetachThread(s->thread);                 /* (it would not stop: the process ends it) */
+#endif
     }
     if (s->rec) record(s);                                /* (a recording at quitting: saved) */
     if (saving_percent(s) >= 0) { printf("finishing the GIF...\n"); fflush(stdout); }
@@ -3978,7 +4015,17 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     free(s->opt_custom);
     free(s->sess_values);
 #ifdef __SWITCH__
+    if (s->ren) {
+        if (s->tex) tex_destroy(s, s->tex);
+        if (s->pre) tex_destroy(s, s->pre);
+        if (s->big_tex) tex_destroy(s, s->big_tex);
+        if (s->tube) tex_destroy(s, s->tube);
+        if (s->fps_tex) tex_destroy(s, s->fps_tex);
+        if (s->gpu_tex) tex_destroy(s, s->gpu_tex);
+        if (s->gpu_mid) tex_destroy(s, s->gpu_mid);
+    }
     swgl_renderer *swren = s->ren;
+    SDL_Window *swin = s->win;
 #endif
     if (stopped) {                                        /* (else the thread still has them) */
         mdrt_free(s->m);
@@ -3988,8 +4035,11 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
         free(s->loud); free(s->stretched); free(s->rom); free(s);
     }
 #ifdef __SWITCH__
+    mdrt_upscale_shutdown();
+    gunstars_saltynx_shutdown();
     if (swren) swgl_shutdown(swren);
     gunstars_clock_shutdown();
+    if (swin) SDL_DestroyWindow(swin);
 #endif
     SDL_Quit();
     return 0;

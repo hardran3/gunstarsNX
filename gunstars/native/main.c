@@ -496,10 +496,15 @@ int main(int argc, char **argv)
             o.net = native_net();
             o.net_udp = native_net_udp();
         }
+#ifdef __SWITCH__
+        appletLockExit();                                 /* (finish cleanup before the system closes us) */
+#endif
         int r = mdrt_sdl_run(&c, &o, native_game, NULL);
         native_net_close();
+        native_states_free();
 #ifdef __SWITCH__
         if (sockets) socketExit();
+        appletUnlockExit();
 #endif
         return r;
     }
@@ -529,6 +534,7 @@ int main(int argc, char **argv)
     if (sound) mdrt_record(m, MDRT_TRACE_SOUND, sink, sound);
     native_game(m, NULL);
     native_net_close();
+    native_states_free();
     if (sound) {
         mdrt_record(m, MDRT_TRACE_SOUND, NULL, NULL);
         fclose(sound);

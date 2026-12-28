@@ -29,5 +29,7 @@ const char *mdrt_upscale_label(int method);
  * mmpx4x needs scratch, room for 4 w h pixels; xBR uses it when given (NULL: it takes its own);
  * NULL is fine for the others. */
 void mdrt_upscale(int method, const uint32_t *in, int w, int h, int pitch, uint32_t *out, int out_pitch, uint32_t *scratch);
+/* stop the Switch platform's upscaler worker threads (call before exit); a no-op elsewhere */
+void mdrt_upscale_shutdown(void);
 
 #endif

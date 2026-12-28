@@ -46,7 +46,10 @@ static int clock_init(void)
     }
     rc = apmGetPerformanceConfiguration(ApmPerformanceMode_Normal, &g_saved);
     if (R_FAILED(rc)) g_saved = 0x00020003u;
-    fprintf(stderr, "[clock] handheld configuration at start: 0x%08x (rc 0x%x)\n", g_saved, (unsigned)rc);
+    ApmPerformanceMode mode = ApmPerformanceMode_Normal;
+    Result mrc = apmGetPerformanceMode(&mode);
+    fprintf(stderr, "[clock] handheld configuration at start: 0x%08x (rc 0x%x), performance mode %d (rc 0x%x)\n",
+            g_saved, (unsigned)rc, (int)mode, (unsigned)mrc);
     atexit(restore_saved);
     g_ready = 1;
     return 1;
@@ -66,8 +69,10 @@ void gunstars_clock_set(int high)
         Result rc = apmSetPerformanceConfiguration(ApmPerformanceMode_Normal, chain[i]);
         if (R_SUCCEEDED(rc)) {
             g_applied = 1;
-            fprintf(stderr, "[clock] handheld GPU request: configuration 0x%08x (%s): rc 0x%x\n",
-                    chain[i], i ? "384.0 MHz" : "460.8 MHz", (unsigned)rc);
+            u32 now = 0;
+            Result grc = apmGetPerformanceConfiguration(ApmPerformanceMode_Normal, &now);
+            fprintf(stderr, "[clock] handheld GPU request: configuration 0x%08x (%s): rc 0x%x, now 0x%08x (rc 0x%x)\n",
+                    chain[i], i ? "384.0 MHz" : "460.8 MHz", (unsigned)rc, now, (unsigned)grc);
             return;
         }
         fprintf(stderr, "[clock] configuration 0x%08x (%s) refused: rc 0x%x\n",
@@ -80,6 +85,7 @@ void gunstars_clock_shutdown(void)
 {
     restore_saved();
     g_want = 0;
+    if (g_ready) { apmExit(); g_ready = 0; }
 }
 #else
 void gunstars_clock_set(int high) { (void)high; }
