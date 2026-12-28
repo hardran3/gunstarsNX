@@ -13,13 +13,12 @@ It runs on a Switch under Atmosphère (homebrew menu or title override). Seen on
 - Boot, menu, ROM picker, display, sound, controllers, save states, captures.
 - All 7 pixel upscalers on the GPU: Scale2x, Scale3x, MMPX 2x, MMPX 4x, xBR 2x, xBR 3x, xBR 4x. Scale2x/3x, MMPX 2x/4x and xBR 2x/3x/4x hold 60 FPS at 1280x720. MMPX uses an indexed two-pass shader.
 - Audio at 48 kHz through libnx `audren`; game, render and audio threads pinned to cores 0, 1 and 2.
-- On-screen messages, FPS counter, SaltyNX FPS block for Status Monitor Overlay, software keyboard, `sdmc:/` ROM browser.
+- True 60 Hz playback with vsync on: each game frame locks to the screen refresh, and NTSC audio is resampled by 0.13% (about 2 cents higher) so the sound buffer stays level. PAL, fast-forward, slow motion, netplay and vsync off keep the old timing.
+- On-screen messages, FPS counter (averaged over 2 s), SaltyNX FPS block for Status Monitor Overlay, software keyboard, `sdmc:/` ROM browser.
 - Controls page on the Switch: game buttons and system buttons (menu, rewind, fast-forward) mapped to controller buttons.
 - Online play with a PC running upstream gunstars 0.2.2 (the Switch reports the upstream build id for netplay).
 
-Not tested yet: netplay between two Switches, software keyboard on hardware, docked 1080p, sleep/wake, long audio runs.
-
-See [PORTING_PLAN.md](PORTING_PLAN.md) for the full plan, issues and test notes.
+Not tested yet: netplay between two Switches, software keyboard on hardware, docked 1080p, sleep/wake, long audio runs, PAL games with the 60 Hz lock.
 
 ## Install
 
@@ -76,9 +75,11 @@ The script builds the pulseman core, the SDL2 platform, the game and the native 
 
 - Switch OpenGL ES 2 renderer (`native/switch_gles.c`) replaces SDL's renderer under `__SWITCH__`. Pixel upscalers draw on the GPU into an FBO; the same screen, mask, FPS and menu paths draw it. The CPU path stays as fallback.
 - libnx `audren` 48 kHz audio output in the SDL2 platform, core pinning, and a pthread core-mask wrapper in `native/main.c`.
-- Switch menu buttons (A confirms, B goes back), software keyboard, on-screen toasts, FPS counter and FPS overlay.
+- True 60 Hz lock to the screen refresh with vsync on: a 1/60 s floor guards pacing, and NTSC audio is resampled by 0.13%.
+- Switch menu buttons (A confirms, B goes back), software keyboard, on-screen toasts, FPS counter (averaged over 2 s) and FPS overlay.
+- Switch Controls page for game buttons and system buttons (menu, rewind, fast-forward).
 - `sdmc:/switch/gunstarsNX` app folder and `gunstars.log`.
-- Netplay socket init and IPv4 `sin_len`.
+- Netplay socket init, IPv4 `sin_len`, and the upstream build id in the netplay identity so it joins PC games on upstream 0.2.2. The startup log shows the Switch build id.
 - `make switch` target and `tools/build_switch.sh`; NRO icon.
 
 ## Credits and license

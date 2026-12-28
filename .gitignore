@@ -19,6 +19,9 @@
 *.so
 __pycache__/
 
+# local planning notes (kept outside the repository)
+/PORTING_PLAN.md
+
 # run output
 /settings.ini
 /screenshots/
