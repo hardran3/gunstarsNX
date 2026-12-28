@@ -60,27 +60,48 @@ static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscrol
     int fine = hscroll & 15;
     int left = (base_w == 320) ? (v->s.vsram[38] & v->s.vsram[39]) : 0;
     int lastcol = (base_w >> 4) - 1;
-    for (int x = 0; x < out_w; x++) {
-        int sx = x - center;
-        int vs = v->s.vsram[plane];
-        if (v->s.reg[11] & 4) {
-            if (sx >= 0 && sx < base_w && sx < fine) vs = left;
-            else {
-                int col;
-                if (sx < 0) col = 0;
-                else {
-                    col = (sx - fine) >> 4;
-                    if (col > lastcol) col = lastcol;
-                }
-                vs = v->s.vsram[(col * 2 + plane) % 40];
-            }
+    int ymask = h * 8 - 1, xmask = w * 8 - 1;
+    if (!(v->s.reg[11] & 4)) {                            /* the plane's one vertical scroll */
+        int py = (line + v->s.vsram[plane]) & ymask;
+        for (int x = 0; x < out_w; x++) {
+            int sx = x - center;
+            int px = (sx - hscroll + (bug_x && sx >= bug_x && sx < bug_x + fine ? 16 : 0)) & xmask;
+            uint16_t e = vword(v, table + (uint32_t)(((py >> 3) * w + (px >> 3)) << 1));
+            int c = tile_pixel(v, e, px & 7, py & 7);
+            out->col[x] = (uint8_t)(c ? (((e >> 13) & 3) << 4) | c : 0);
+            out->pri[x] = (uint8_t)(e >> 15);
         }
-        int py = (line + vs) & (h * 8 - 1);
-        int px = (sx - hscroll + (bug_x && sx >= bug_x && sx < bug_x + fine ? 16 : 0)) & (w * 8 - 1);
-        uint16_t e = vword(v, table + (uint32_t)(((py >> 3) * w + (px >> 3)) << 1));
-        int c = tile_pixel(v, e, px & 7, py & 7);
-        out->col[x] = (uint8_t)(c ? (((e >> 13) & 3) << 4) | c : 0);
-        out->pri[x] = (uint8_t)(e >> 15);
+        return;
+    }
+    /* vertical scroll per 2-cell column: each column holds one VSRAM word for its 16 pixels */
+    int x = 0, col_end = center + fine;
+    while (x < out_w) {
+        int vs, end;
+        if (x < center) {                                 /* the wide left columns clamp to column 0 */
+            vs = v->s.vsram[plane];
+            end = center;
+        } else if (fine > 0 && x < col_end) {             /* the partly shown column at the left */
+            vs = left;
+            end = col_end;
+        } else {
+            int sx = x - center;
+            int col = (sx - fine) >> 4;
+            if (col < 0) col = 0;
+            if (col > lastcol) col = lastcol;
+            vs = v->s.vsram[(col * 2 + plane) % 40];
+            end = col == lastcol ? out_w : center + fine + (col + 1) * 16;
+        }
+        if (end > out_w) end = out_w;
+        if (end <= x) end = x + 1;
+        int py = (line + vs) & ymask;
+        for (; x < end; x++) {
+            int sx = x - center;
+            int px = (sx - hscroll + (bug_x && sx >= bug_x && sx < bug_x + fine ? 16 : 0)) & xmask;
+            uint16_t e = vword(v, table + (uint32_t)(((py >> 3) * w + (px >> 3)) << 1));
+            int c = tile_pixel(v, e, px & 7, py & 7);
+            out->col[x] = (uint8_t)(c ? (((e >> 13) & 3) << 4) | c : 0);
+            out->pri[x] = (uint8_t)(e >> 15);
+        }
     }
 }
 
