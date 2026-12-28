@@ -1,0 +1,89 @@
+# GunstarsNX
+
+Nintendo Switch port of [gunstars](https://github.com/1nputs/gunstars), the C rewrite of Gunstar Heroes that runs on the portable Mega Drive runtime [pulseman](https://github.com/1nputs/pulseman).
+
+This is a Switch-only fork of gunstars 0.2.2 (upstream commit `bb41264`). It is not meant for the desktop builds of upstream.
+
+GunstarsNX contains no game data. Bring your own copy of the game.
+
+## Status
+
+It runs on a Switch under Atmosphère (homebrew menu or title override). Seen on the console:
+
+- Boot, menu, ROM picker, display, sound, controllers, save states, captures.
+- All 7 pixel upscalers on the GPU: Scale2x, Scale3x, MMPX 2x, MMPX 4x, xBR 2x, xBR 3x, xBR 4x. Scale2x/3x, MMPX 2x and xBR 2x/3x/4x hold 60 FPS at 1280x720. MMPX 4x was slow; its shader is now branchless and waits for a console retest.
+- Audio at 48 kHz through libnx `audren`; game, render and audio threads pinned to cores 0, 1 and 2.
+- On-screen messages, FPS counter, SaltyNX FPS block for Status Monitor Overlay, software keyboard, `sdmc:/` ROM browser.
+
+Not tested yet: netplay, software keyboard on hardware, docked 1080p, sleep/wake, long audio runs.
+
+See [PORTING_PLAN.md](PORTING_PLAN.md) for the full plan, issues and test notes.
+
+## Install
+
+1. Copy `switch/gunstarsNX/` from the release zip or `dist/` to the root of the SD card:
+   `sdmc:/switch/gunstarsNX/`
+2. Put your own ROM in that folder as `Gunstar Heroes (U) [!].gen`, or pick it from the ROM page in the menu.
+3. Launch `gunstars.nro` from the homebrew menu. Title override is fine.
+
+The app folder holds `settings.ini`, `states/`, `screenshots/`, `videos/` and `gunstars.log`. Copy `gunstars.log` if you need to report a problem.
+
+### Default controls (handheld Joy-Cons and Pro Controller)
+
+| Button | Action |
+| --- | --- |
+| D-pad / left stick | move |
+| Switch Y | Mega Drive A (weapon) |
+| Switch B | Mega Drive B (shoot) |
+| Switch A | Mega Drive C (jump) |
+| Switch X | Mega Drive Y |
+| L / R | Mega Drive X / Z |
+| Plus | Start |
+| Minus | open the menu |
+
+Menu: D-pad moves, Switch A or Plus confirms, Switch B or Minus goes back. Buttons can be remapped on the Players page.
+
+## Build
+
+Needs podman with the devkitPro image `docker.io/devkitpro/devkita64:latest` (GCC, libnx, SDL2, Mesa/EGL).
+
+```
+cd gunstars
+tools/build_switch.sh        # or: make switch
+```
+
+Output:
+
+- `gunstars/build/switch/gunstars.nro`
+- `gunstars/build/gunstarsNX-switch.zip`
+
+The script builds the pulseman core, the SDL2 platform, the game and the native files, then links with libnx and packs the NRO with `nacptool` and `elf2nro`. The icon comes from `gunstars/icon.jpg` (256x256, made from `gs_icon.png`). Switch flags include `-fsigned-char` and `-Werror`.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `gunstars/` | The game: upstream gunstars source plus the Switch port |
+| `gunstars/native/switch_gles.c` | OpenGL ES 2 renderer and GPU upscaler shaders |
+| `gunstars/native/switch_saltynx.cpp` | SaltyNX FPS block |
+| `gunstars/tools/build_switch.sh` | Switch build and zip |
+| `PORTING_PLAN.md` | Porting plan, issues, console test results |
+| `gs_icon.png` | Source icon |
+
+## Changes from upstream gunstars
+
+- Switch OpenGL ES 2 renderer (`native/switch_gles.c`) replaces SDL's renderer under `__SWITCH__`. Pixel upscalers draw on the GPU into an FBO; the same screen, mask, FPS and menu paths draw it. The CPU path stays as fallback.
+- libnx `audren` 48 kHz audio output in the SDL2 platform, core pinning, and a pthread core-mask wrapper in `native/main.c`.
+- Switch menu buttons (A confirms, B goes back), software keyboard, on-screen toasts, FPS counter and FPS overlay.
+- `sdmc:/switch/gunstarsNX` app folder and `gunstars.log`.
+- Netplay socket init and IPv4 `sin_len`.
+- `make switch` target and `tools/build_switch.sh`; NRO icon.
+
+## Credits and license
+
+Gunstar Heroes is a trademark of Sega and Treasure. This project grants nothing over the game itself, its name or its data.
+
+- gunstars and pulseman: MIT (`gunstars/LICENSE`, `gunstars/ext/pulseman/LICENSE`).
+- ymfm: BSD-3-Clause. Nuked-OPN2: LGPL-2.1.
+- MMPX, xBR, Scale2x/Scale3x: their authors' MIT-licensed algorithms.
+- SDL2, libnx, devkitPro, Mesa.

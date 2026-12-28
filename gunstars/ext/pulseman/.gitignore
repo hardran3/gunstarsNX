@@ -1,0 +1,22 @@
+# build products
+/build/
+*.o
+*.a
+*.so
+*.wasm
+*.wasm.map
+# test vectors are derived from a copyrighted ROM and never committed
+/vectors/
+*.vdptrace
+*.sndtrace
+*.mdsnap
+# ROMs
+*.gen
+*.smd
+# working notes, kept outside the repository
+/docs/WORKPLAN.md
+# what a game run from here writes beside itself
+/settings.ini
+/screenshots/
+/states/
+/videos/

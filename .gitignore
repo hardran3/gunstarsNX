@@ -1,0 +1,26 @@
+# build products and packages
+/build/
+/build
+/dist/
+
+# test logs, console settings and fetched reference material (kept outside the repository)
+/switch_fetch/
+
+# ROMs are never committed (the .md-named dump is a Genesis ROM)
+/Gunstar Heroes*.md
+*.gen
+*.smd
+*.bin
+*.idb
+
+# compiler and Python leftovers
+*.o
+*.a
+*.so
+__pycache__/
+
+# run output
+/settings.ini
+/screenshots/
+/videos/
+/states/
