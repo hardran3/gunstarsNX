@@ -22,7 +22,7 @@ Not tested yet: netplay between two Switches, software keyboard on hardware, doc
 
 ## Install
 
-1. Copy `switch/gunstarsNX/` from the release zip or `dist/` to the root of the SD card:
+1. Get the release zip from the Releases page (or build it, see below) and copy `switch/gunstarsNX/` to the root of the SD card:
    `sdmc:/switch/gunstarsNX/`
 2. Put your own ROM in that folder as `Gunstar Heroes (U) [!].gen`, or pick it from the ROM page in the menu.
 3. Launch `gunstars.nro` from the homebrew menu. Title override is fine.
@@ -68,7 +68,6 @@ The script builds the pulseman core, the SDL2 platform, the game and the native 
 | `gunstars/native/switch_gles.c` | OpenGL ES 2 renderer and GPU upscaler shaders |
 | `gunstars/native/switch_saltynx.cpp` | SaltyNX FPS block |
 | `gunstars/tools/build_switch.sh` | Switch build and zip |
-| `PORTING_PLAN.md` | Porting plan, issues, console test results |
 | `gs_icon.png` | Source icon |
 
 ## Changes from upstream gunstars
@@ -84,7 +83,7 @@ The script builds the pulseman core, the SDL2 platform, the game and the native 
 
 ## Credits and license
 
-Gunstar Heroes is a trademark of Sega and Treasure. This project grants nothing over the game itself, its name or its data.
+This fork uses the same MIT license as upstream gunstars (`gunstars/LICENSE`). Gunstar Heroes is a trademark of Sega and Treasure. This project grants nothing over the game itself, its name or its data.
 
 - gunstars and pulseman: MIT (`gunstars/LICENSE`, `gunstars/ext/pulseman/LICENSE`).
 - ymfm: BSD-3-Clause. Nuked-OPN2: LGPL-2.1.
