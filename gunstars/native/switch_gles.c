@@ -443,8 +443,6 @@ int swgl_init(swgl_renderer **out, SDL_Window *win)
     }
     const char *ext = (const char *)glGetString(GL_EXTENSIONS);
     r->bgra = ext && strstr(ext, "GL_EXT_texture_format_BGRA8888") != NULL;
-    fprintf(stderr, "[gles] %s | %s | BGRA8888 %d\n",
-            (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER), r->bgra);
     r->prog_tex = link_program(vs_tex, fs_tex, "texture");
     if (!r->prog_tex) { swgl_shutdown(r); return -1; }
     init_up_prog(r, &r->up_scale2, fs_scale2, "scale2x");
@@ -452,12 +450,6 @@ int swgl_init(swgl_renderer **out, SDL_Window *win)
     init_up_prog(r, &r->up_mmpx, fs_mmpx, "mmpx");
     init_up_prog(r, &r->up_mmpx_comb, fs_mmpx_comb, "mmpx combine");
     init_up_prog(r, &r->up_xbr, fs_xbr, "xbr");
-    int mmpx_ok = r->up_mmpx.prog && r->up_mmpx_comb.prog;
-    int any_up = r->up_scale2.prog || r->up_scale3.prog || mmpx_ok || r->up_xbr.prog;
-    fprintf(stderr, "[gles] GPU upscalers:%s%s%s%s%s\n",
-            r->up_scale2.prog ? " scale2x" : "", r->up_scale3.prog ? " scale3x" : "",
-            mmpx_ok ? " mmpx2x mmpx4x" : "", r->up_xbr.prog ? " xbr2x xbr3x xbr4x" : "",
-            any_up ? "" : " none");
     r->tex_dst = glGetUniformLocation(r->prog_tex, "u_dst");
     r->tex_out = glGetUniformLocation(r->prog_tex, "u_out");
     r->tex_target = glGetUniformLocation(r->prog_tex, "u_target");

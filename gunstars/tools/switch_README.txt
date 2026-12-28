@@ -1,8 +1,8 @@
-GunstarsNX - Nintendo Switch test build
-=======================================
+GunstarsNX - Nintendo Switch build
+==================================
 
-This is an early local-play test build. Online play has not been verified on
-Switch yet.
+This is a Switch-only fork of gunstars 0.2.2. Online play with a PC running
+upstream 0.2.2 works. Netplay between two Switches is not tested yet.
 
 Install
 -------
@@ -33,10 +33,10 @@ Handheld Joy-Cons and Pro Controller:
   Switch Y                Mega Drive A
   Switch B                Mega Drive B
   Switch A                Mega Drive C
-  Switch X                Mega Drive Y
-  L / R                   Mega Drive X / Z
   Plus                    Start
   Minus                   open the menu
+  L (hold)                Rewind
+  R (hold)                Fast-forward
 
 Menu:
   D-pad                   move
@@ -63,8 +63,8 @@ Test notes
   Selecting a field clears it first; the keyboard sends the whole new value.
 - Short messages now show over the bottom of the picture (volume, save state,
   errors, and so on).
-- Rewind and captures use the same controls as the desktop build. Rewind needs
-  a USB keyboard unless you test it another way.
+- Rewind is L by default and fast-forward is R by default. Both can be
+  changed on the Controls page.
 - If a controller changes type or reconnects, SDL2 on Switch can open the
   system controller-support screen. This is a driver behaviour; test it in
   handheld and docked modes.
@@ -76,13 +76,22 @@ SaltyNX overlays
 ----------------
 If SaltyNX 0.7.0 or later is installed, the game publishes its FPS and
 resolution to Status Monitor Overlay (and forks) and Horizon OC Monitor.
-No extra plugin is needed. Without SaltyNX, this does nothing.
+ReverseNX-RT can also choose a fake handheld or docked mode; the picture
+switches between 1280x720 and 1920x1080. No extra plugin is needed. Without
+SaltyNX, this does nothing.
+
+GPU clock
+---------
+While MMPX or xBR is selected, the game asks the Switch for its official
+460.8 MHz handheld GPU profile (384 MHz if refused). The memory clock does not
+change. This needs application mode (title override). Other scalers and docked
+mode keep the normal clocks.
 
 Netplay status
 --------------
-Sockets are initialized on Switch, but Switch-to-Switch and Switch-to-PC play
-are untested. Use the same build on both machines. Host addresses, ports and
-the input delay are on the Online play page.
+Online play with a PC running upstream gunstars 0.2.2 works. Netplay between
+two Switches is not tested yet. Host addresses, ports and the input delay are
+on the Online play page.
 
 Licenses
 --------

@@ -11,14 +11,14 @@ GunstarsNX contains no game data. Bring your own copy of the game.
 It runs on a Switch under Atmosphère (homebrew menu or title override). Seen on the console:
 
 - Boot, menu, ROM picker, display, sound, controllers, save states, captures.
-- All 7 pixel upscalers on the GPU: Scale2x, Scale3x, MMPX 2x, MMPX 4x, xBR 2x, xBR 3x, xBR 4x. Scale2x/3x, MMPX 2x/4x and xBR 2x/3x/4x hold 60 FPS at 1280x720. MMPX uses an indexed two-pass shader.
+- All 7 pixel upscalers on the GPU: Scale2x, Scale3x, MMPX 2x, MMPX 4x, xBR 2x, xBR 3x, xBR 4x. Scale2x/3x, MMPX 2x/4x and xBR 2x/3x/4x hold 60 FPS at 1280x720. MMPX uses an indexed two-pass shader. While MMPX or xBR is selected, the app asks the Switch for the 460.8 MHz handheld GPU profile (memory clock unchanged) and restores the startup profile when another scaler is selected or the app exits.
 - Audio at 48 kHz through libnx `audren`; game, render and audio threads pinned to cores 0, 1 and 2.
 - True 60 Hz playback with vsync on: each game frame locks to the screen refresh, and NTSC audio is resampled by 0.13% (about 2 cents higher) so the sound buffer stays level. PAL, fast-forward, slow motion, netplay and vsync off keep the old timing.
-- On-screen messages, FPS counter (averaged over 2 s), SaltyNX FPS block for Status Monitor Overlay, software keyboard, `sdmc:/` ROM browser.
+- On-screen messages, FPS counter (averaged over 2 s), SaltyNX FPS block for Status Monitor Overlay, ReverseNX-RT handheld/docked mode support, software keyboard, `sdmc:/` ROM browser.
 - Controls page on the Switch: game buttons and system buttons (menu, rewind, fast-forward) mapped to controller buttons.
 - Online play with a PC running upstream gunstars 0.2.2 (the Switch reports the upstream build id for netplay).
 
-Not tested yet: netplay between two Switches, software keyboard on hardware, docked 1080p, sleep/wake, long audio runs, PAL games with the 60 Hz lock.
+Not tested yet: netplay between two Switches, software keyboard on hardware, real dock/undock, sleep/wake, long audio runs, PAL games with the 60 Hz lock.
 
 ## Install
 
@@ -66,7 +66,8 @@ The script builds the pulseman core, the SDL2 platform, the game and the native 
 | --- | --- |
 | `gunstars/` | The game: upstream gunstars source plus the Switch port |
 | `gunstars/native/switch_gles.c` | OpenGL ES 2 renderer and GPU upscaler shaders |
-| `gunstars/native/switch_saltynx.cpp` | SaltyNX FPS block |
+| `gunstars/native/switch_saltynx.cpp` | SaltyNX FPS and ReverseNX-RT blocks |
+| `gunstars/native/switch_clock.c` | Handheld GPU clock request for MMPX/xBR |
 | `gunstars/tools/build_switch.sh` | Switch build and zip |
 | `gs_icon.png` | Source icon |
 
@@ -76,6 +77,8 @@ The script builds the pulseman core, the SDL2 platform, the game and the native 
 - libnx `audren` 48 kHz audio output in the SDL2 platform, core pinning, and a pthread core-mask wrapper in `native/main.c`.
 - True 60 Hz lock to the screen refresh with vsync on: a 1/60 s floor guards pacing, and NTSC audio is resampled by 0.13%.
 - Switch menu buttons (A confirms, B goes back), software keyboard, on-screen toasts, FPS counter (averaged over 2 s) and FPS overlay.
+- SaltyNX FPS block and ReverseNX-RT mode block (no plugin needed); ReverseNX-RT resizes between 1280x720 and 1920x1080.
+- Official APM handheld GPU profile request (460.8 MHz, fallback 384 MHz) while MMPX or xBR is active; the startup profile returns when it is not.
 - Switch Controls page for game buttons and system buttons (menu, rewind, fast-forward).
 - `sdmc:/switch/gunstarsNX` app folder and `gunstars.log`.
 - Netplay socket init, IPv4 `sin_len`, and the upstream build id in the netplay identity so it joins PC games on upstream 0.2.2. The startup log shows the Switch build id.

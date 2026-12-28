@@ -84,7 +84,6 @@ FpsBlock *g_block = nullptr;
 ReverseNxBlock *g_reverse = nullptr;
 const ReverseNxBlock *g_adopted_reverse = nullptr;
 uint64_t g_reverse_retry_tick = 0;
-bool g_logged_reverse = false;
 int g_saved_mode = -2;                                   // (unread; -1 none, 0 handheld, 1 docked)
 int g_attempts = 0;
 bool g_logged_failure = false;
@@ -148,10 +147,8 @@ int saved_reverse_mode(void)
             uint8_t data[8] = {};
             size_t n = fread(data, 1, sizeof data, f);
             fclose(f);
-            if (n >= 6 && memcmp(data, "NXRT", 4) == 0 && data[4] >= 1 && data[5] <= 1) {
+            if (n >= 6 && memcmp(data, "NXRT", 4) == 0 && data[4] >= 1 && data[5] <= 1)
                 g_saved_mode = data[5] ? 1 : 0;
-                fprintf(stderr, "[saltynx] ReverseNX-RT saved mode: %s\n", g_saved_mode ? "docked" : "handheld");
-            }
         }
     }
     return g_saved_mode;
@@ -169,11 +166,6 @@ ReverseNxBlock *adopt_reverse_block(ReverseNxBlock *b)
         b->def = saved < 0 ? 1 : 0;
         b->is_docked = saved > 0 ? 1 : 0;
         g_adopted_reverse = b;
-        if (!g_logged_reverse) {
-            g_logged_reverse = true;
-            unsigned offset = g_base ? static_cast<unsigned>(reinterpret_cast<const uint8_t *>(b) - g_base) : 0;
-            fprintf(stderr, "[saltynx] ReverseNX-RT block ready at page offset 0x%X\n", offset);
-        }
     }
     return b;
 }
@@ -268,12 +260,11 @@ void seed_block(FpsBlock *b)
     start_heartbeat_ticks(b);
 }
 
-void warn_ready(const FpsBlock *b)
+void log_ready(void)
 {
     if (g_logged_ready) return;
     g_logged_ready = true;
-    unsigned offset = g_base ? static_cast<unsigned>(reinterpret_cast<const uint8_t *>(b) - g_base) : 0;
-    fprintf(stderr, "[saltynx] FPS block ready at page offset 0x%X\n", offset);
+    fprintf(stderr, "[saltynx] shared page ready\n");
 }
 
 bool attach_existing(void)
@@ -283,13 +274,13 @@ bool attach_existing(void)
     if (!b) return false;
     g_block = b;
     seed_block(b);
-    warn_ready(b);
+    log_ready();
     g_reverse = adopt_reverse_block(find_reverse_block());
     return true;
 }
 
-/* One connection attempt. Returns true when the shared page and the FPS block are ready. */
-bool connect_once(bool allow_sm_release)
+/* One connection attempt: gets the shared page and the FPS block ready. */
+void connect_once(bool allow_sm_release)
 {
     bool sm_released = false;
     if (!make_room(allow_sm_release, &sm_released)) {
@@ -298,7 +289,7 @@ bool connect_once(bool allow_sm_release)
             g_logged_failure = true;
             fprintf(stderr, "[saltynx] no room for the SaltySD session\n");
         }
-        return false;
+        return;
     }
 
     bool ready = false;
@@ -355,10 +346,10 @@ bool connect_once(bool allow_sm_release)
 
     if (ready && g_block) {
         seed_block(g_block);
-        warn_ready(g_block);
+        log_ready();
         g_attempts = 0;
         g_logged_failure = false;
-        return true;
+        return;
     }
 
     ++g_attempts;
@@ -367,7 +358,6 @@ bool connect_once(bool allow_sm_release)
         if (R_SUCCEEDED(rc_port)) fprintf(stderr, "[saltynx] SaltySD connected but no FPS block was available\n");
         else warn_num("[saltynx] SaltySD not connected (SaltyNX missing or busy), error", rc_port);
     }
-    return false;
 }
 
 void publish(double fps_last_second, double fps_average, uint32_t width, uint32_t height)

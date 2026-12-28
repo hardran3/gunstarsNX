@@ -565,8 +565,6 @@ static int sw_audio_thread(void *user)
                     }
                     started = true;
                     SDL_AtomicSet(&s->sw_audio_on, 1);
-                    fprintf(stderr, "switch: audio on core %u, audren 48 kHz stereo, %d buffers x %u frames, prefill %u frames\n",
-                            (unsigned)svcGetCurrentProcessorNumber(), SW_AUDIO_BUFS, SW_AUDIO_BUF_FRAMES, s->sw_audio_prefill);
                 }
             }
         }
@@ -1452,10 +1450,6 @@ static void settings_load(sdl *s)
     if (o->noptions > 0) options_from_settings(s);
 #ifdef __SWITCH__
     mdrt_settings_default(s->set, "capture.replay", "0");   /* (the 20 s replay costs CPU every frame) */
-    if (!mdrt_settings_get(s->set, "switch.replay_perf")) {  /* (the first test build wrote 20) */
-        mdrt_settings_set_int(s->set, "capture.replay", 0);
-        mdrt_settings_set_int(s->set, "switch.replay_perf", 1);
-    }
 #else
     mdrt_settings_default(s->set, "capture.replay", "20");
 #endif
@@ -1464,7 +1458,7 @@ static void settings_load(sdl *s)
     int secs = mdrt_settings_get_int(s->set, "capture.replay", 0);
     for (int i = 0; i < 5; i++) if (replay_secs[i] <= secs) s->replay = i;   /* (the nearest below) */
     static const char *const gone[] = { "key.save_state", "key.load_state", "key.fullscreen", "capture.format", "capture.ffmpeg",
-                                        "capture.video_scale" };
+                                        "capture.video_scale", "switch.replay_perf" };
     for (size_t i = 0; i < sizeof gone / sizeof *gone; i++) mdrt_settings_remove(s->set, gone[i]);   /* (an older build's) */
     s->gif_scale = clamp(mdrt_settings_get_int(s->set, "capture.gif_scale", 1), 1, 3) - 1;
     settings_write(s);                                    /* (a new file, or new settings: written now) */
@@ -1573,6 +1567,7 @@ static void set_vsync(sdl *s)
 #endif
 }
 
+#ifndef __SWITCH__
 static int is_fullscreen(sdl *s) { return (SDL_GetWindowFlags(s->win) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0; }
 
 static void set_fullscreen(sdl *s, int on)
@@ -1581,6 +1576,7 @@ static void set_fullscreen(sdl *s, int on)
     mdrt_settings_set_int(s->set, "window.fullscreen", on);
     s->redraw = 1;
 }
+#endif
 
 
 /* ---- captures: the replay, recordings, and saving them ------------------------------------- */
@@ -2771,7 +2767,9 @@ static void act(sdl *s, int id)
         s->mask = it->value;
         mdrt_settings_set(s->set, "video.mask", mask_name[s->mask]);
         return;
+#ifndef __SWITCH__
     case I_FULL: set_fullscreen(s, it->value); return;
+#endif
     case I_VSYNC:
         s->vsync = it->value;
         set_vsync(s);
@@ -3260,7 +3258,6 @@ static int gpu_ready(sdl *s, int method, int w, int h)
         if (!s->gpu_tex) return 0;
         s->gpu_w = tw;
         s->gpu_h = th;
-        fprintf(stderr, "[gles] %s GPU target %dx%d ready\n", mdrt_upscale_name(method), tw, th);
     }
     if (method == MDRT_UPSCALE_MMPX4X) {
         int mw = w * 2, mh = h * 2;
@@ -3270,7 +3267,6 @@ static int gpu_ready(sdl *s, int method, int w, int h)
             if (!s->gpu_mid) return 0;
             s->gpu_mid_w = mw;
             s->gpu_mid_h = mh;
-            fprintf(stderr, "[gles] mmpx4x GPU halfway %dx%d ready\n", mw, mh);
         }
     }
     return 1;
@@ -3487,9 +3483,8 @@ static void draw(sdl *s)
 
 static void window_event(sdl *s, const SDL_WindowEvent *e)
 {
+#ifndef __SWITCH__
     int full = is_fullscreen(s);
-#ifdef __SWITCH__
-    (void)full;                                           /* (the window is always full screen; no size is saved) */
 #endif
     switch (e->event) {
     case SDL_WINDOWEVENT_FOCUS_LOST:                      /* (the game goes on: Esc pauses it) */
@@ -3776,7 +3771,6 @@ static void switch_mode_poll(sdl *s)
     int heavy = s->upscale == MDRT_UPSCALE_MMPX2X || s->upscale == MDRT_UPSCALE_MMPX4X
              || s->upscale == MDRT_UPSCALE_XBR2X || s->upscale == MDRT_UPSCALE_XBR3X || s->upscale == MDRT_UPSCALE_XBR4X;
     gunstars_clock_set(heavy);
-    gunstars_clock_poll();
 }
 #endif
 
@@ -3816,24 +3810,12 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     s->capture = CTRL_NONE;
     s->text_editing = -1;
 #ifdef __SWITCH__
-    u64 core_mask = 0;
-    s32 core_pref = -1;
-    u64 thread_mask = 0;
-    svcGetInfo(&core_mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
-    svcGetThreadCoreMask(&core_pref, &thread_mask, CUR_THREAD_HANDLE);
-    fprintf(stderr, "switch: process core mask 0x%llx, main core %u (pref %d, mask 0x%llx)\n",
-            (unsigned long long)core_mask, (unsigned)svcGetCurrentProcessorNumber(), (int)core_pref, (unsigned long long)thread_mask);
     switch_pin_current(0);                               /* (render and event loop on core 0) */
-    svcGetThreadCoreMask(&core_pref, &thread_mask, CUR_THREAD_HANDLE);
-    fprintf(stderr, "switch: main pinned core %u (pref %d, mask 0x%llx), app mask 0x%x\n",
-            (unsigned)svcGetCurrentProcessorNumber(), (int)core_pref, (unsigned long long)thread_mask, (unsigned)switch_app_mask());
     SDL_SetHint(SDL_HINT_THREAD_STACK_SIZE, "1048576");   /* (the game thread and capture thread get 1 MB) */
 #endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     settings_load(s);
 #ifdef __SWITCH__
-    fprintf(stderr, "settings: replay %d (%ds), mask %d, latency %d, vsync %d, show_fps %d\n",
-            s->replay, replay_secs[s->replay], s->mask, s->queue_frames, s->vsync, s->show_fps);
     gunstars_saltynx_init();
 #endif
     for (s->ncores = 0; s->ncores < 8 && mdrt_fm_cores(s->ncores); s->ncores++) s->core_label[s->ncores] = core_label(mdrt_fm_cores(s->ncores));
