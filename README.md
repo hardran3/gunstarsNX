@@ -14,6 +14,7 @@ It runs on a Switch under Atmosphère (homebrew menu or title override). Seen on
 - All 7 pixel upscalers on the GPU: Scale2x, Scale3x, MMPX 2x, MMPX 4x, xBR 2x, xBR 3x, xBR 4x. Scale2x/3x, MMPX 2x/4x and xBR 2x/3x/4x hold 60 FPS at 1280x720. MMPX uses an indexed two-pass shader.
 - Audio at 48 kHz through libnx `audren`; game, render and audio threads pinned to cores 0, 1 and 2.
 - On-screen messages, FPS counter, SaltyNX FPS block for Status Monitor Overlay, software keyboard, `sdmc:/` ROM browser.
+- Controls page on the Switch: game buttons and system buttons (menu, rewind, fast-forward) mapped to controller buttons.
 
 Not tested yet: netplay, software keyboard on hardware, docked 1080p, sleep/wake, long audio runs.
 
@@ -36,12 +37,12 @@ The app folder holds `settings.ini`, `states/`, `screenshots/`, `videos/` and `g
 | Switch Y | Mega Drive A (weapon) |
 | Switch B | Mega Drive B (shoot) |
 | Switch A | Mega Drive C (jump) |
-| Switch X | Mega Drive Y |
-| L / R | Mega Drive X / Z |
 | Plus | Start |
 | Minus | open the menu |
+| L | Rewind (held) |
+| R | Fast-forward (held) |
 
-Menu: D-pad moves, Switch A or Plus confirms, Switch B or Minus goes back. Buttons can be remapped on the Players page.
+Menu: D-pad moves, Switch A or Plus confirms, Switch B or Minus goes back. Remap game buttons and system buttons (menu, rewind, fast-forward) on the Controls page. Other system buttons (pause, slow motion, frame step, save replay, record, screenshot, mute, volume) can be set in `settings.ini` with `controller.pause`, `controller.slow_motion`, `controller.frame_step`, `controller.save_replay`, `controller.record`, `controller.screenshot`, `controller.mute`, `controller.volume_down` and `controller.volume_up`. Values are SDL names: `a` is Switch B, `b` is Switch A, `x` is Switch Y, `y` is Switch X; `leftshoulder` is L, `rightshoulder` is R, `lefttrigger` is ZL, `righttrigger` is ZR, `back` is Minus, `start` is Plus.
 
 ## Build
 

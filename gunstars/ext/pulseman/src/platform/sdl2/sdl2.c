@@ -78,9 +78,24 @@ static const char *const key_setting[K_COUNT][3] = {
     { "key.record", "F11", "Record (again: stop)" }, { "key.screenshot", "F12", "Screenshot" },
     { "key.menu", "Escape", "Menu" },
 };
+/* the system controls' controller buttons (on the Switch: Player 1's controller; empty: none) */
+static const char *const cctrl_setting[K_COUNT] = {
+    "controller.mute", "controller.volume_down", "controller.volume_up", "controller.rewind", "controller.pause",
+    "controller.fast_forward", "controller.slow_motion", "controller.frame_step", "controller.save_replay",
+    "controller.record", "controller.screenshot", "controller.menu",
+};
+#ifdef __SWITCH__
+static const char *const cctrl_default[K_COUNT] = {
+    "", "", "", "leftshoulder", "", "rightshoulder", "", "", "", "", "", "back",
+};
+#else
+static const char *const cctrl_default[K_COUNT] = { "", "", "", "", "", "", "", "", "", "", "", "" };
+#endif
 enum { BUTTONS = 12 };
 static const char *const button_name[BUTTONS] = { "up", "down", "left", "right", "a", "b", "c", "start", "x", "y", "z", "mode" };
+#ifndef __SWITCH__
 static const char *const button_label[BUTTONS] = { "up", "down", "left", "right", "A", "B", "C", "Start", "X", "Y", "Z", "Mode" };
+#endif
 static const uint16_t button_bit[BUTTONS] = { MDRT_PAD_UP, MDRT_PAD_DOWN, MDRT_PAD_LEFT, MDRT_PAD_RIGHT, MDRT_PAD_A, MDRT_PAD_B,
                                               MDRT_PAD_C, MDRT_PAD_START, MDRT_PAD_X, MDRT_PAD_Y, MDRT_PAD_Z, MDRT_PAD_MODE };
 static const char *const button_default[MDRT_PADS][BUTTONS] = {
@@ -92,16 +107,77 @@ static const char *const button_default[MDRT_PADS][BUTTONS] = {
 /* turbo: A, B or C pressed and let go over and over while the turbo key or button is held */
 enum { TURBOS = 3 };
 static const char *const turbo_name[TURBOS] = { "turbo_a", "turbo_b", "turbo_c" };
+#ifndef __SWITCH__
 static const char *const turbo_label[TURBOS] = { "turbo A", "turbo B", "turbo C" };
+#endif
 static const uint16_t turbo_bit[TURBOS] = { MDRT_PAD_A, MDRT_PAD_B, MDRT_PAD_C };
 /* a controller's buttons for the pad's (SDL's names: a b x y start back leftshoulder ...); the d-pad
  * and the left stick are the directions. The last three are turbo. */
 enum { CBUTTONS = 11, SLOTS = 8 };
 static const char *const cbutton_name[CBUTTONS] = { "a", "b", "c", "start", "x", "y", "z", "mode", "turbo_a", "turbo_b", "turbo_c" };
 static const char *const cbutton_label[CBUTTONS] = { "A", "B", "C", "Start", "X", "Y", "Z", "Mode", "Turbo A", "Turbo B", "Turbo C" };
+#ifdef __SWITCH__
+/* (no 6-button pad on the Switch: L and R stay free) */
+static const char *const cbutton_default[CBUTTONS] = { "x", "a", "b", "start", "", "", "", "", "", "", "" };
+#else
 static const char *const cbutton_default[CBUTTONS] = { "x", "a", "b", "start", "leftshoulder", "y", "rightshoulder", "", "", "", "" };
+#endif
 static const uint16_t cbutton_bit[CBUTTONS] = { MDRT_PAD_A, MDRT_PAD_B, MDRT_PAD_C, MDRT_PAD_START, MDRT_PAD_X, MDRT_PAD_Y,
                                                 MDRT_PAD_Z, MDRT_PAD_MODE, MDRT_PAD_A, MDRT_PAD_B, MDRT_PAD_C };
+/* a controller's inputs: SDL's buttons, plus the two trigger axes (Switch: ZL, ZR); -1: none */
+enum { CTRL_ZL = SDL_CONTROLLER_BUTTON_MAX, CTRL_ZR, CTRL_NONE = SDL_CONTROLLER_BUTTON_INVALID };
+static int cin_from_name(const char *v)
+{
+    if (!v || !*v) return CTRL_NONE;
+    if (!strcmp(v, "lefttrigger")) return CTRL_ZL;
+    if (!strcmp(v, "righttrigger")) return CTRL_ZR;
+    return SDL_GameControllerGetButtonFromString(v);
+}
+static const char *cin_name(int in)
+{
+    if (in == CTRL_ZL) return "lefttrigger";
+    if (in == CTRL_ZR) return "righttrigger";
+    if (in == CTRL_NONE) return "";
+    return SDL_GameControllerGetStringForButton((SDL_GameControllerButton)in);
+}
+static int cin_trigger(int in) { return in == CTRL_ZL || in == CTRL_ZR; }
+/* the input held on a controller (a trigger's axis past half) */
+static int cin_held(SDL_GameController *c, int in)
+{
+    if (!c || in == CTRL_NONE) return 0;
+    if (in == CTRL_ZL) return SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16384;
+    if (in == CTRL_ZR) return SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16384;
+    return SDL_GameControllerGetButton(c, (SDL_GameControllerButton)in) != 0;
+}
+/* an input's name in the menu: the Switch's own labels there, SDL's elsewhere */
+static const char *cin_label(int in)
+{
+#ifdef __SWITCH__
+    switch (in) {
+    case SDL_CONTROLLER_BUTTON_A: return "B";         /* (SDL's A is the Switch's bottom button) */
+    case SDL_CONTROLLER_BUTTON_B: return "A";         /* (SDL's B is the Switch's right button) */
+    case SDL_CONTROLLER_BUTTON_X: return "Y";         /* (SDL's X is the Switch's left button) */
+    case SDL_CONTROLLER_BUTTON_Y: return "X";         /* (SDL's Y is the Switch's top button) */
+    case SDL_CONTROLLER_BUTTON_BACK: return "-";
+    case SDL_CONTROLLER_BUTTON_START: return "+";
+    case SDL_CONTROLLER_BUTTON_LEFTSTICK: return "L3";
+    case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return "R3";
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return "L";
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "R";
+    case SDL_CONTROLLER_BUTTON_DPAD_UP: return "D-pad up";
+    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return "D-pad down";
+    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return "D-pad left";
+    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return "D-pad right";
+    case CTRL_ZL: return "ZL";
+    case CTRL_ZR: return "ZR";
+    case CTRL_NONE: return "none";
+    default: break;
+    }
+    return "?";
+#else
+    return in == CTRL_NONE ? "none" : cin_name(in);
+#endif
+}
 static const char *const adaptor_label[2] = { "two pads", "EA 4 Way Play" };
 static const char *const adaptor_name[2] = { "none", "ea4way" };
 static const int turbo_rates[6] = { 5, 8, 10, 12, 15, 20 };
@@ -139,7 +215,7 @@ enum { FPS_W = 64, FPS_H = 10 };                          /* (frames a second: i
 enum { SAY_W = 320, SAY_H = 10 };                         /* (a line said at the bottom of the picture) */
 
 /* the menu's pages and items */
-enum { PAGE_MAIN, PAGE_VIDEO, PAGE_SOUND, PAGE_OPTIONS, PAGE_KEYS, PAGE_ROM, PAGE_PLAYERS, PAGE_CBUTTONS, PAGE_SAVE, PAGE_LOAD, PAGE_CAPTURE,
+enum { PAGE_MAIN, PAGE_VIDEO, PAGE_SOUND, PAGE_OPTIONS, PAGE_KEYS, PAGE_ROM, PAGE_PLAYERS, PAGE_CBUTTONS, PAGE_CSYS, PAGE_SAVE, PAGE_LOAD, PAGE_CAPTURE,
        PAGE_CLIENT, PAGE_PICK, PAGE_NET };
 enum { SLOT_COUNT = 8 };                                  /* save slots; 0 is the Autosave (where the last run was, kept on quitting) */
 enum { I_RESUME = 1, I_ROM, I_RESET, I_SAVE, I_LOAD, I_VIDEO, I_SOUND, I_OPTIONS, I_KEYS, I_QUIT, I_BACK,
@@ -153,6 +229,8 @@ enum { I_RESUME = 1, I_ROM, I_RESET, I_SAVE, I_LOAD, I_VIDEO, I_SOUND, I_OPTIONS
        I_CONTROL = 2000,         /* + K_ */
        I_TURBOKEY = 2500,        /* + pad * TURBOS + turbo */
        I_CBUTTON = 3000,         /* + a controller button (cbutton_*) */
+       I_CCTRL = 3200,           /* + K_*: a system control's controller button */
+       I_CSYSTEM = 3400,         /* (the system controls' page) */
        I_CPAGE = 3500,           /* + a page of the client's options */
        I_COPTION = 4000,         /* + one of the client's options */
        I_CBROWSE = 6000,         /* + a browsed option of the client's: its browse line */
@@ -229,7 +307,7 @@ typedef struct sdl {
     uint16_t pad_ignore[MDRT_PADS];   /* controller buttons held when the menu closed, until let go */
     int adaptor;                /* MDRT_ADAPTOR_* in the ports (the game looks at power on) */
     int player_ctrl[MDRT_PADS]; /* each player's controller slot + 1 (0: none) */
-    SDL_GameControllerButton cbutton[CBUTTONS];
+    int cbutton[CBUTTONS], ctrl_key[K_COUNT];   /* (a controller input: SDL button, CTRL_ZL/ZR, or none) */
     int turbo_rate, dead_zone;  /* turbo presses a second; the stick's dead zone, in % */
     char ctrl_label[SLOTS + 1][64];
     const char *ctrl_choice[SLOTS + 1];
@@ -294,7 +372,8 @@ typedef struct sdl {
     char rom_name[1024];        /* its path, as the settings keep it */
     /* the menu */
     mdrt_menu menu;
-    int menu_open, page, confirm, binding;
+    int menu_open, page, confirm, binding, capture;   /* (capture: the Switch button pressed for the confirm step) */
+    int trig[2];                /* (Switch: ZL and ZR's last state, for their presses) */
     int text_editing;           /* (Switch: the field whose software keyboard is open, or -1) */
     uint32_t menu_px[320 * 240];
     char dir[1024];             /* the ROM page's directory */
@@ -1231,8 +1310,21 @@ static void settings_load(sdl *s)
         snprintf(k, sizeof k, "controller.%s", cbutton_name[i]);
         mdrt_settings_default(s->set, k, cbutton_default[i]);
         const char *v = mdrt_settings_get(s->set, k);
-        s->cbutton[i] = v && *v ? SDL_GameControllerGetButtonFromString(v) : SDL_CONTROLLER_BUTTON_INVALID;
-        if (v && *v && s->cbutton[i] == SDL_CONTROLLER_BUTTON_INVALID) fprintf(stderr, "settings: no controller button called \"%s\"\n", v);
+#ifdef __SWITCH__
+        if (i >= 4 && i < 8) {                            /* (no 6-button pad on the Switch: X, Y, Z, Mode are off) */
+            if (v && *v) mdrt_settings_set(s->set, k, "");
+            s->cbutton[i] = CTRL_NONE;
+            continue;
+        }
+#endif
+        s->cbutton[i] = cin_from_name(v);
+        if (v && *v && s->cbutton[i] == CTRL_NONE) fprintf(stderr, "settings: no controller button called \"%s\"\n", v);
+    }
+    for (int i = 0; i < K_COUNT; i++) {
+        mdrt_settings_default(s->set, cctrl_setting[i], cctrl_default[i]);
+        const char *v = mdrt_settings_get(s->set, cctrl_setting[i]);
+        s->ctrl_key[i] = cin_from_name(v);
+        if (v && *v && s->ctrl_key[i] == CTRL_NONE) fprintf(stderr, "settings: no controller button called \"%s\"\n", v);
     }
     mdrt_settings_default(s->set, "input.adaptor", "none");
     mdrt_settings_default(s->set, "controller.dead_zone", "50");
@@ -1582,7 +1674,9 @@ static void capture_status(sdl *s)
 
 /* ---- the menu ------------------------------------------------------------------------------------ */
 
+#ifndef __SWITCH__
 static const char *key_name(SDL_Scancode k) { return k == SDL_SCANCODE_UNKNOWN ? "none" : SDL_GetScancodeName(k); }
+#endif
 
 /* a control's key as the settings and the menu name it: "F12", "Shift+F12" ("" for none) */
 static const char *control_name(sdl *s, int c, char *buf, size_t n)
@@ -1593,11 +1687,13 @@ static const char *control_name(sdl *s, int c, char *buf, size_t n)
     return buf;
 }
 
+#ifndef __SWITCH__
 static void control_detail(sdl *s, int c, char *buf, size_t n)
 {
     control_name(s, c, buf, n);
     if (!buf[0]) snprintf(buf, n, "none");
 }
+#endif
 
 static int is_rom_name(const char *name)
 {
@@ -1732,7 +1828,7 @@ static uint16_t ctrl_buttons(sdl *s, SDL_GameController *c, int turbo_on)
     uint16_t b = 0;
     for (int i = 0; i < 4; i++) if (SDL_GameControllerGetButton(c, dpad[i])) b |= button_bit[i];
     for (int i = 0; i < CBUTTONS; i++)
-        if (s->cbutton[i] != SDL_CONTROLLER_BUTTON_INVALID && SDL_GameControllerGetButton(c, s->cbutton[i]) && (i < 8 || turbo_on))
+        if (s->cbutton[i] != CTRL_NONE && cin_held(c, s->cbutton[i]) && (i < 8 || turbo_on))
             b |= cbutton_bit[i];
     int x = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
     int dead = 32767 * s->dead_zone / 100;
@@ -1744,6 +1840,13 @@ static uint16_t ctrl_buttons(sdl *s, SDL_GameController *c, int turbo_on)
 }
 
 static SDL_GameController *player_ctrl(sdl *s, int p) { return s->player_ctrl[p] ? s->ctrl[s->player_ctrl[p] - 1] : NULL; }
+
+/* whether a controller event (its instance id) came from player 1's controller */
+static int ctrl_is_p1(sdl *s, SDL_JoystickID id)
+{
+    SDL_GameController *c = player_ctrl(s, 0);
+    return c && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c)) == id;
+}
 
 /* a controller plugged in (device index): into the first free slot, unless it is open already */
 static void ctrl_added(sdl *s, int index)
@@ -1832,6 +1935,7 @@ static void build_page(sdl *s, int page, int select)
     s->page = page;
     s->confirm = 0;
     s->binding = -1;
+    s->capture = CTRL_NONE;
     switch (page) {
     case PAGE_MAIN:
         mdrt_menu_page(m, s->o->title ? s->o->title : "pulseman");
@@ -1854,7 +1958,11 @@ static void build_page(sdl *s, int page, int select)
             if (cp.title) mdrt_menu_add(m, I_CPAGE + p, MDRT_ITEM_ACTION, cp.title);
         }
         mdrt_menu_add(m, I_OPTIONS, MDRT_ITEM_ACTION, "Options");
+#ifdef __SWITCH__
+        mdrt_menu_add(m, I_KEYS, MDRT_ITEM_ACTION, "Controls");
+#else
         mdrt_menu_add(m, I_KEYS, MDRT_ITEM_ACTION, "Keys");
+#endif
         mdrt_menu_add(m, I_QUIT, MDRT_ITEM_ACTION, "Quit");
         if (!running && s->o->rom_check) snprintf(m->subtitle, sizeof m->subtitle, "Choose a ROM to play");
         break;
@@ -1889,7 +1997,9 @@ static void build_page(sdl *s, int page, int select)
         break;
     }
     case PAGE_CAPTURE: {
+#ifndef __SWITCH__
         char a[64], b[64];
+#endif
         mdrt_menu_page(m, "Capture");
         it = mdrt_menu_add(m, I_CAP_REPLAY, s->replay ? MDRT_ITEM_ACTION : MDRT_ITEM_TEXT, "Save replay");
         if (it) {
@@ -1903,9 +2013,18 @@ static void build_page(sdl *s, int page, int select)
         mdrt_menu_add_choice(m, I_CAP_SECONDS, "Replay length", replay_label, 5, s->replay);
         mdrt_menu_add_choice(m, I_CAP_GIFSCALE, "GIF size", gif_scale_label, 3, s->gif_scale);
         mdrt_menu_add(m, I_BACK, MDRT_ITEM_ACTION, "Back");
+#ifdef __SWITCH__
+        {
+            int rb = s->ctrl_key[K_REPLAY] != CTRL_NONE, cb = s->ctrl_key[K_RECORD] != CTRL_NONE;
+            if (rb && cb) snprintf(m->subtitle, sizeof m->subtitle, "%s: the replay. %s: record.", cin_label(s->ctrl_key[K_REPLAY]), cin_label(s->ctrl_key[K_RECORD]));
+            else if (rb) snprintf(m->subtitle, sizeof m->subtitle, "%s: the replay.", cin_label(s->ctrl_key[K_REPLAY]));
+            else if (cb) snprintf(m->subtitle, sizeof m->subtitle, "%s: record.", cin_label(s->ctrl_key[K_RECORD]));
+        }
+#else
         control_detail(s, K_REPLAY, a, sizeof a);
         control_detail(s, K_RECORD, b, sizeof b);
         snprintf(m->subtitle, sizeof m->subtitle, "%s: the replay. %s: record.", a, b);
+#endif
         break;
     }
     case PAGE_SOUND: {
@@ -1930,6 +2049,14 @@ static void build_page(sdl *s, int page, int select)
         break;
     }
     case PAGE_KEYS:
+#ifdef __SWITCH__
+        mdrt_menu_page(m, "Controls");
+        snprintf(m->subtitle, sizeof m->subtitle, "A: change a button");
+        mdrt_menu_add(m, I_CBUTTONS, MDRT_ITEM_ACTION, "Game buttons");
+        mdrt_menu_add(m, I_CSYSTEM, MDRT_ITEM_ACTION, "System buttons");
+        mdrt_menu_add(m, I_BACK, MDRT_ITEM_ACTION, "Back");
+        break;
+#else
         mdrt_menu_page(m, "Keys");
         snprintf(m->subtitle, sizeof m->subtitle, "Enter: change one");
         for (int p = 0; p < MDRT_PADS; p++) {
@@ -1949,6 +2076,7 @@ static void build_page(sdl *s, int page, int select)
             if ((it = mdrt_menu_add(m, I_CONTROL + k, MDRT_ITEM_ACTION, key_setting[k][2]))) control_detail(s, k, it->detail, sizeof it->detail);
         mdrt_menu_add(m, I_BACK, MDRT_ITEM_ACTION, "Back");
         break;
+#endif
     case PAGE_PLAYERS: {
         mdrt_menu_page(m, "Players");
         snprintf(m->subtitle, sizeof m->subtitle, "%s", s->adaptor ? "EA 4 Way Play: four players"
@@ -1960,7 +2088,9 @@ static void build_page(sdl *s, int page, int select)
             snprintf(label, sizeof label, "Player %d", p + 1);
             mdrt_menu_add_choice(m, I_PLAYER + p, label, s->ctrl_choice, SLOTS + 1, s->player_ctrl[p]);
         }
+#ifndef __SWITCH__
         mdrt_menu_add(m, I_CBUTTONS, MDRT_ITEM_ACTION, "Controller buttons");
+#endif
         int rate = 2;
         for (int i = 0; i < 6; i++) if (turbo_rates[i] == s->turbo_rate) rate = i;
         mdrt_menu_add_choice(m, I_TURBO, "Turbo", turbo_rate_label, 6, rate);
@@ -1970,13 +2100,32 @@ static void build_page(sdl *s, int page, int select)
     }
     case PAGE_CBUTTONS:
         mdrt_menu_page(m, "Controller buttons");
+#ifdef __SWITCH__
+        snprintf(m->subtitle, sizeof m->subtitle, "A: change one");
+#else
         snprintf(m->subtitle, sizeof m->subtitle, "Enter: change one (Esc: keep, Delete: none)");
-        for (int i = 0; i < CBUTTONS; i++)
+#endif
+        for (int i = 0; i < CBUTTONS; i++) {
+#ifdef __SWITCH__
+            if (i >= 4 && i < 8) continue;                /* (no 6-button pad on the Switch) */
+#endif
             if ((it = mdrt_menu_add(m, I_CBUTTON + i, MDRT_ITEM_ACTION, cbutton_label[i])))
-                snprintf(it->detail, sizeof it->detail, "%s", s->cbutton[i] == SDL_CONTROLLER_BUTTON_INVALID ? "none"
-                         : SDL_GameControllerGetStringForButton(s->cbutton[i]));
+                snprintf(it->detail, sizeof it->detail, "%s", cin_label(s->cbutton[i]));
+        }
         mdrt_menu_add(m, I_BACK, MDRT_ITEM_ACTION, "Back");
         break;
+    case PAGE_CSYS: {                                     /* (Switch: menu, fast-forward and rewind on controller buttons) */
+        static const int sys[] = { K_MENU, K_FAST, K_REWIND };
+        mdrt_menu_page(m, "System buttons");
+        snprintf(m->subtitle, sizeof m->subtitle, "A: change one");
+        for (size_t i = 0; i < sizeof sys / sizeof *sys; i++) {
+            int k = sys[i];
+            if ((it = mdrt_menu_add(m, I_CCTRL + k, MDRT_ITEM_ACTION, key_setting[k][2])))
+                snprintf(it->detail, sizeof it->detail, "%s", cin_label(s->ctrl_key[k]));
+        }
+        mdrt_menu_add(m, I_BACK, MDRT_ITEM_ACTION, "Back");
+        break;
+    }
     case PAGE_SAVE: case PAGE_LOAD:
         mdrt_menu_page(m, page == PAGE_SAVE ? "Save state" : "Load state");
         snprintf(m->subtitle, sizeof m->subtitle, "%s", page == PAGE_SAVE ? "Only during play" : "The game goes on from it");
@@ -2081,6 +2230,8 @@ static void open_menu(sdl *s, int page, int select)
 static void close_menu(sdl *s)
 {
     s->menu_open = 0;
+    s->binding = -1;
+    s->capture = CTRL_NONE;
     memset(s->down, 0, sizeof s->down);                   /* (the key that closed it does not reach the game) */
     for (int p = 0; p < MDRT_PADS; p++) {
         SDL_GameController *c = player_ctrl(s, p);
@@ -2217,18 +2368,43 @@ static void restart(sdl *s, const char *rom_path)
     close_menu(s);
 }
 
-/* a controller button for a pad's button (SDL_CONTROLLER_BUTTON_INVALID: none) */
-static void bind_cbutton(sdl *s, int id, SDL_GameControllerButton b)
+/* the input for a game button, or for a system control (I_CCTRL); -1 when refused (the menu has no button) */
+static int ctrl_set(sdl *s, int id, int in)
 {
     char setting[32];
+    if (id >= I_CBUTTON && id < I_CBUTTON + CBUTTONS) {
+        int i = id - I_CBUTTON;
+        s->cbutton[i] = in;
+        snprintf(setting, sizeof setting, "controller.%s", cbutton_name[i]);
+    } else if (id >= I_CCTRL && id < I_CCTRL + K_COUNT) {
+        int k = id - I_CCTRL;
+        if (k == K_MENU && in == CTRL_NONE) return -1;
+        s->ctrl_key[k] = in;
+        snprintf(setting, sizeof setting, "%s", cctrl_setting[k]);
+    } else return 0;
+    mdrt_settings_set(s->set, setting, cin_name(in));
+    return 0;
+}
+
+/* an input for the item being bound (CTRL_NONE: none); the button's other use, if it has one, is said */
+static void bind_cbutton(sdl *s, int id, int in)
+{
     s->binding = -1;
-    s->cbutton[id - I_CBUTTON] = b;
-    snprintf(setting, sizeof setting, "controller.%s", cbutton_name[id - I_CBUTTON]);
-    mdrt_settings_set(s->set, setting, b == SDL_CONTROLLER_BUTTON_INVALID ? "" : SDL_GameControllerGetStringForButton(b));
-    build_page(s, PAGE_CBUTTONS, id);
-    for (int i = 0; i < CBUTTONS && b != SDL_CONTROLLER_BUTTON_INVALID; i++)   /* the button's other use, if it has one */
-        if (i != id - I_CBUTTON && s->cbutton[i] == b)
-            snprintf(s->menu.message, sizeof s->menu.message, "%s is also %s", SDL_GameControllerGetStringForButton(b), cbutton_label[i]);
+    s->capture = CTRL_NONE;
+    if (ctrl_set(s, id, in) < 0) {
+        build_page(s, s->page, id);
+        snprintf(s->menu.message, sizeof s->menu.message, "The menu needs a button");
+        return;
+    }
+    build_page(s, s->page, id);
+    const char *other = NULL;
+    if (in != CTRL_NONE) {
+        for (int i = 0; i < CBUTTONS && !other; i++)          /* (a game button's other use) */
+            if (id != I_CBUTTON + i && s->cbutton[i] == in) other = cbutton_label[i];
+        for (int k = 0; k < K_COUNT && !other; k++)           /* (a system control's other use) */
+            if (id != I_CCTRL + k && s->ctrl_key[k] == in) other = key_setting[k][2];
+        if (other) snprintf(s->menu.message, sizeof s->menu.message, "%s is also %s", cin_label(in), other);
+    }
 }
 
 /* a key for the item being bound (Esc keeps the old one, Delete leaves none) */
@@ -2242,11 +2418,17 @@ static void bind_key(sdl *s, SDL_Scancode k, SDL_Keymod mod)
 {
     int id = s->binding, sel = id;
     if (id >= I_CONTROL && id < I_TURBOKEY && is_modifier(k)) return;   /* (a control: Shift, Ctrl or Alt waits for its key) */
+#ifdef __SWITCH__
+    if (id >= I_CBUTTON) return;                          /* (Switch: the controller's capture handles these) */
+#endif
     s->binding = -1;
     if (id >= I_CBUTTON) {                                /* (a controller button: the keyboard keeps or clears it) */
-        if (k == SDL_SCANCODE_DELETE) bind_cbutton(s, id, SDL_CONTROLLER_BUTTON_INVALID);
+#ifndef __SWITCH__
+        if (id >= I_CBUTTON + CBUTTONS) return;
+        if (k == SDL_SCANCODE_DELETE) bind_cbutton(s, id, CTRL_NONE);
         else if (k == SDL_SCANCODE_ESCAPE) build_page(s, PAGE_CBUTTONS, sel);
         else s->binding = id;
+#endif
         return;
     }
     if (k == SDL_SCANCODE_ESCAPE) { build_page(s, PAGE_KEYS, sel); return; }
@@ -2429,9 +2611,14 @@ static void act(sdl *s, int id)
         return;
     case I_SOUND: build_page(s, PAGE_SOUND, I_VOLUME); return;
     case I_OPTIONS: build_page(s, PAGE_OPTIONS, I_FAST); return;
+#ifdef __SWITCH__
+    case I_KEYS: build_page(s, PAGE_KEYS, I_CBUTTONS); return;
+#else
     case I_KEYS: build_page(s, PAGE_KEYS, I_PAD); return;
+#endif
     case I_PLAYERS: build_page(s, PAGE_PLAYERS, I_ADAPTOR); return;
     case I_CBUTTONS: build_page(s, PAGE_CBUTTONS, I_CBUTTON); return;
+    case I_CSYSTEM: build_page(s, PAGE_CSYS, I_CCTRL + K_MENU); return;
     case I_ADAPTOR:
         s->adaptor = it->value;
         mdrt_settings_set(s->set, "input.adaptor", adaptor_name[s->adaptor]);
@@ -2448,7 +2635,12 @@ static void act(sdl *s, int id)
         return;
     case I_QUIT: if (!running || confirmed(s, id, "quit")) request_quit(s); return;
     case I_BACK:
+#ifdef __SWITCH__
+        if (s->page == PAGE_CBUTTONS) { build_page(s, PAGE_KEYS, I_CBUTTONS); return; }
+        if (s->page == PAGE_CSYS) { build_page(s, PAGE_KEYS, I_CSYSTEM); return; }
+#else
         if (s->page == PAGE_CBUTTONS) { build_page(s, PAGE_PLAYERS, I_CBUTTONS); return; }
+#endif
         build_page(s, PAGE_MAIN, s->page == PAGE_VIDEO ? I_VIDEO : s->page == PAGE_CAPTURE ? I_CAPTURE : s->page == PAGE_NET ? I_NET
                                  : s->page == PAGE_CLIENT ? I_CPAGE + s->cpage
                                  : s->page == PAGE_SOUND ? I_SOUND : s->page == PAGE_OPTIONS ? I_OPTIONS
@@ -2576,7 +2768,14 @@ static void act(sdl *s, int id)
         if (running) snprintf(s->menu.message, sizeof s->menu.message, "From the next game: Reset");
     } else if (id >= I_CBUTTON && id < I_CBUTTON + CBUTTONS) {   /* a controller button to change */
         s->binding = id;
+#ifdef __SWITCH__
+        snprintf(s->menu.message, sizeof s->menu.message, "Press a button for %s", it->label);
+#else
         snprintf(s->menu.message, sizeof s->menu.message, "Press a controller's button for %s", it->label);
+#endif
+    } else if (id >= I_CCTRL && id < I_CCTRL + K_COUNT) { /* (Switch) a system control's controller button */
+        s->binding = id;
+        snprintf(s->menu.message, sizeof s->menu.message, "Press a button for %s", it->label);
     } else if (id >= I_PAD && id < I_ENTRY) {             /* a key to change */
         s->binding = id;
         snprintf(s->menu.message, sizeof s->menu.message, "Press a key for %s (Esc: keep, Delete: none)", it->label);
@@ -2618,6 +2817,48 @@ static void menu_input(sdl *s, int in)
 
 /* ---- keys and controllers ------------------------------------------------------------------------ */
 
+/* a system control chosen by its key or controller button */
+static void control_action(sdl *s, int a)
+{
+    if (SDL_AtomicGet(&s->session) && (a == K_PAUSE || a == K_SLOW || a == K_STEP)) { notice(s, "not during netplay"); return; }
+    switch (a) {
+    case K_MENU: open_menu(s, PAGE_MAIN, I_RESUME); break;
+    case K_PAUSE:
+        SDL_AtomicSet(&s->paused, !SDL_AtomicGet(&s->paused));
+        s->notice_until = 0;
+        title_now(s);
+        break;
+    case K_SLOW:
+        SDL_AtomicSet(&s->slow, !SDL_AtomicGet(&s->slow));
+        notice(s, SDL_AtomicGet(&s->slow) ? "slow motion" : "full speed");
+        break;
+    case K_STEP: if (SDL_AtomicGet(&s->paused)) SDL_AtomicSet(&s->step, 1); break;
+    case K_SHOT: screenshot(s); break;
+    case K_REPLAY: (void)save_replay(s); break;
+    case K_RECORD: record(s); break;
+    case K_VOL_DOWN: case K_VOL_UP:
+        SDL_AtomicSet(&s->volume, clamp(SDL_AtomicGet(&s->volume) + (a == K_VOL_UP ? VOLUME_STEP : -VOLUME_STEP), 0, 100));
+        mdrt_settings_set_int(s->set, "audio.volume", SDL_AtomicGet(&s->volume));
+        volume_notice(s);
+        break;
+    case K_MUTE:
+        SDL_AtomicSet(&s->mute, !SDL_AtomicGet(&s->mute));
+        mdrt_settings_set_int(s->set, "audio.mute", SDL_AtomicGet(&s->mute));
+        volume_notice(s);
+        break;
+    default: break;
+    }
+}
+
+/* a controller input pressed for a system control (the menu first when one input has two uses) */
+static void ctrl_action(sdl *s, int in)
+{
+    if (in == CTRL_NONE) return;
+    if (s->ctrl_key[K_MENU] == in) { control_action(s, K_MENU); return; }
+    for (int k = 0; k < K_COUNT; k++)
+        if (k != K_MENU && s->ctrl_key[k] == in) { control_action(s, k); return; }
+}
+
 static void key_pressed(sdl *s, SDL_Scancode k, SDL_Keymod mod, int repeat)
 {
 #ifndef __SWITCH__
@@ -2650,47 +2891,56 @@ static void key_pressed(sdl *s, SDL_Scancode k, SDL_Keymod mod, int repeat)
         if (s->key[i] == k && k != SDL_SCANCODE_UNKNOWN && s->key_mod[i] && (held_mods & s->key_mod[i])) a = i;
     for (int i = 0; i < K_COUNT && a == K_COUNT; i++)
         if (s->key[i] == k && k != SDL_SCANCODE_UNKNOWN && !s->key_mod[i]) a = i;
-    if (SDL_AtomicGet(&s->session) && (a == K_PAUSE || a == K_SLOW || a == K_STEP)) { notice(s, "not during netplay"); return; }
-    switch (a) {
-    case K_MENU: open_menu(s, PAGE_MAIN, I_RESUME); break;
-    case K_PAUSE:
-        SDL_AtomicSet(&s->paused, !SDL_AtomicGet(&s->paused));
-        s->notice_until = 0;
-        title_now(s);
-        break;
-    case K_SLOW:
-        SDL_AtomicSet(&s->slow, !SDL_AtomicGet(&s->slow));
-        notice(s, SDL_AtomicGet(&s->slow) ? "slow motion" : "full speed");
-        break;
-    case K_STEP: if (SDL_AtomicGet(&s->paused)) SDL_AtomicSet(&s->step, 1); break;
-    case K_SHOT: screenshot(s); break;
-    case K_REPLAY: (void)save_replay(s); break;
-    case K_RECORD: record(s); break;
-    case K_VOL_DOWN: case K_VOL_UP:
-        SDL_AtomicSet(&s->volume, clamp(SDL_AtomicGet(&s->volume) + (a == K_VOL_UP ? VOLUME_STEP : -VOLUME_STEP), 0, 100));
-        mdrt_settings_set_int(s->set, "audio.volume", SDL_AtomicGet(&s->volume));
-        volume_notice(s);
-        break;
-    case K_MUTE:
-        SDL_AtomicSet(&s->mute, !SDL_AtomicGet(&s->mute));
-        mdrt_settings_set_int(s->set, "audio.mute", SDL_AtomicGet(&s->mute));
-        volume_notice(s);
-        break;
-    default: break;
-    }
+    control_action(s, a);
 }
 
-/* a controller's button: the menu's moves while it is open; Back or Guide opens it */
-static void pad_pressed(sdl *s, SDL_GameControllerButton b)
+#ifdef __SWITCH__
+/* a button that a binding takes: any controller button but the d-pad (the directions stay as they are) */
+static int bindable_button(int b)
 {
-    if (!s->menu_open) {
-        if (b == SDL_CONTROLLER_BUTTON_BACK || b == SDL_CONTROLLER_BUTTON_GUIDE) open_menu(s, PAGE_MAIN, I_RESUME);
+    return b > SDL_CONTROLLER_BUTTON_INVALID && b < SDL_CONTROLLER_BUTTON_MAX
+        && !(b >= SDL_CONTROLLER_BUTTON_DPAD_UP && b <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+}
+
+/* Switch: an input while an item is bound: the press is kept, then A keeps it, B cancels, X clears it */
+static void capture_pressed(sdl *s, int in)
+{
+    if (s->binding < 0) return;
+    if (s->capture == CTRL_NONE) {
+        if (!cin_trigger(in) && !bindable_button(in)) return;
+        s->capture = in;
+        snprintf(s->menu.message, sizeof s->menu.message, "Use %s?  A: keep  B: cancel  X: clear", cin_label(in));
         return;
     }
-    if (s->binding >= I_CBUTTON) { bind_cbutton(s, s->binding, b); s->redraw = 1; return; }
-    if (s->binding >= 0) return;
+    int id = s->binding;
+    if (in == SDL_CONTROLLER_BUTTON_B) bind_cbutton(s, id, s->capture);           /* (Switch's A: keep) */
+    else if (in == SDL_CONTROLLER_BUTTON_A) { s->binding = -1; s->capture = CTRL_NONE; build_page(s, s->page, id); }   /* (Switch's B: cancel) */
+    else if (in == SDL_CONTROLLER_BUTTON_Y) bind_cbutton(s, id, CTRL_NONE);      /* (Switch's X: clear) */
+    s->redraw = 1;
+}
+#endif
+
+/* a controller's button: the menu's moves while it is open; the menu control (Switch) or Back / Guide opens it */
+static void pad_pressed(sdl *s, SDL_GameControllerButton b, SDL_JoystickID id)
+{
+    int p1 = ctrl_is_p1(s, id);
+    if (!s->menu_open) {
 #ifdef __SWITCH__
+        if (p1) ctrl_action(s, (int)b);               /* (player 1's controller: the menu and the other controls) */
+#else
+        (void)p1;
+        if (b == SDL_CONTROLLER_BUTTON_BACK || b == SDL_CONTROLLER_BUTTON_GUIDE) open_menu(s, PAGE_MAIN, I_RESUME);
+#endif
+        return;
+    }
+#ifdef __SWITCH__
+    if (s->binding >= 0) { if (p1) capture_pressed(s, (int)b); s->redraw = 1; return; }
+#else
+    if (s->binding >= I_CBUTTON && s->binding < I_CBUTTON + CBUTTONS) { bind_cbutton(s, s->binding, (int)b); s->redraw = 1; return; }
+    if (s->binding >= 0) return;
+#endif
     /* SDL's A is the Switch's bottom button (B); its B is the right button (A) */
+#ifdef __SWITCH__
     const SDL_GameControllerButton okb = SDL_CONTROLLER_BUTTON_B, backb = SDL_CONTROLLER_BUTTON_A;
 #else
     const SDL_GameControllerButton okb = SDL_CONTROLLER_BUTTON_A, backb = SDL_CONTROLLER_BUTTON_B;
@@ -2702,10 +2952,36 @@ static void pad_pressed(sdl *s, SDL_GameControllerButton b)
     if (in >= 0) menu_input(s, in);
 }
 
+/* Switch: a trigger axis (ZL, ZR) is a button's press when it passes half */
+static void pad_axis(sdl *s, Uint8 axis, int value, SDL_JoystickID id)
+{
+#ifdef __SWITCH__
+    int n = axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? 0 : axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT ? 1 : -1;
+    if (n < 0 || !ctrl_is_p1(s, id)) return;
+    int down = value > 16384;
+    if (down == s->trig[n]) return;
+    s->trig[n] = down;
+    if (!down) return;
+    if (s->menu_open) {
+        if (s->binding >= 0) { capture_pressed(s, n ? CTRL_ZR : CTRL_ZL); s->redraw = 1; }
+    } else ctrl_action(s, n ? CTRL_ZR : CTRL_ZL);
+#else
+    (void)s; (void)axis; (void)value; (void)id;
+#endif
+}
+
 /* a control's key held (with its Shift, Ctrl or Alt) */
 static int control_held(sdl *s, int c)
 {
     return s->key[c] != SDL_SCANCODE_UNKNOWN && s->down[s->key[c]] && (!s->key_mod[c] || (SDL_GetModState() & s->key_mod[c]));
+}
+
+/* player 1's controller holds the input for a system control (not while the menu is open) */
+static int ctrl_held(sdl *s, int c)
+{
+    if (s->menu_open) return 0;
+    SDL_GameController *p1 = player_ctrl(s, 0);
+    return p1 && cin_held(p1, s->ctrl_key[c]);
 }
 
 static void read_buttons(sdl *s)
@@ -2728,8 +3004,8 @@ static void read_buttons(sdl *s)
         SDL_AtomicSet(&s->buttons[p], s->menu_open ? 0 : b);
     }
     int session = SDL_AtomicGet(&s->session);              /* (netplay: neither) */
-    SDL_AtomicSet(&s->rewind, !session && control_held(s, K_REWIND));
-    SDL_AtomicSet(&s->fast, !session && control_held(s, K_FAST));
+    SDL_AtomicSet(&s->rewind, !session && (control_held(s, K_REWIND) || ctrl_held(s, K_REWIND)));
+    SDL_AtomicSet(&s->fast, !session && (control_held(s, K_FAST) || ctrl_held(s, K_FAST)));
 }
 
 /* ---- the picture ------------------------------------------------------------------------------- */
@@ -3408,6 +3684,7 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     if (!s) return 1;
     s->o = o; s->cfg = cfg; s->game = game; s->user = user;
     s->binding = -1;
+    s->capture = CTRL_NONE;
     s->text_editing = -1;
 #ifdef __SWITCH__
     u64 core_mask = 0;
@@ -3523,7 +3800,8 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
                 if (e.type == SDL_KEYDOWN) key_pressed(s, k, (SDL_Keymod)e.key.keysym.mod, e.key.repeat);
             } else if (e.type == SDL_TEXTINPUT) {
                 if (s->menu_open && s->menu.editing >= 0 && mdrt_menu_type(&s->menu, e.text.text)) s->redraw = 1;
-            } else if (e.type == SDL_CONTROLLERBUTTONDOWN) pad_pressed(s, (SDL_GameControllerButton)e.cbutton.button);
+            } else if (e.type == SDL_CONTROLLERBUTTONDOWN) pad_pressed(s, (SDL_GameControllerButton)e.cbutton.button, e.cbutton.which);
+            else if (e.type == SDL_CONTROLLERAXISMOTION) pad_axis(s, e.caxis.axis, e.caxis.value, e.caxis.which);
             else if (e.type == SDL_WINDOWEVENT) window_event(s, &e.window);
             else if (e.type == SDL_RENDER_TARGETS_RESET) s->redraw = 1;
             else if (e.type == s->frame_event) SDL_AtomicSet(&s->frame_posted, 0);   /* (drawn below) */
