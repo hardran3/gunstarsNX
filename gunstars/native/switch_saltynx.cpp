@@ -1,14 +1,17 @@
-/* SaltyNX FPS support for the Switch build.
+/* SaltyNX support for the Switch build.
  *
- * SaltyNX gives homebrew programs a 4 KiB shared page. Status Monitor Overlay
- * (and forks such as Horizon OC Monitor) reads the 174-byte NX-FPS block in that
- * page: magic 0x465053, FPS, average FPS, frame time ticks, resolution and an
- * alive flag. SaltyNX cannot load its NX-FPS plugin into an .nro, so this file
- * writes the block itself. Without SaltyNX the named port is missing and this
- * file does nothing.
+ * SaltyNX gives homebrew programs a 4 KiB shared page. Two blocks in that page are
+ * used here:
+ * - NX-FPS (174 bytes, magic 0x465053) for Status Monitor Overlay and forks such
+ *   as Horizon OC Monitor: FPS, average FPS, frame time ticks, resolution and an
+ *   alive flag.
+ * - ReverseNX-RT (9 bytes, magic 0x5452584E) for the ReverseNX-RT overlay: the
+ *   fake handheld/docked mode, the "controlled by system" flag and an alive flag.
+ * SaltyNX cannot load its plugins into an .nro, so this file writes both blocks
+ * itself. Without SaltyNX the named port is missing and this file does nothing.
  *
- * Protocol and block layout: masagrator/SaltyNX and Status-Monitor-Overlay.
- * This implementation is MIT licensed, like the rest of Gunstars.
+ * Protocol and block layouts: masagrator/SaltyNX, Status-Monitor-Overlay and
+ * ReverseNX-RT. This implementation is MIT licensed, like the rest of Gunstars.
  */
 #include "switch_saltynx.h"
 
@@ -21,6 +24,7 @@
 namespace {
 
 constexpr uint32_t kFpsMagic = 0x465053;                 // "SPF"
+constexpr uint32_t kReverseMagic = 0x5452584E;           // "NXRT"
 constexpr uint8_t kApiOpenGl = 2;                        // SDL2 uses OpenGL ES
 constexpr size_t kPageSize = 0x1000;
 
@@ -61,10 +65,27 @@ struct FpsBlock {
 static_assert(sizeof(ResolutionCalls) == 6, "SaltyNX resolution calls are 6 bytes");
 static_assert(sizeof(FpsBlock) == 174, "SaltyNX NX-FPS block is 174 bytes");
 
+/* ReverseNX-RT's struct Shared (9 bytes): the mode its overlay reads and writes. */
+struct ReverseNxBlock {
+    uint32_t magic;
+    uint8_t is_docked;                                   // the mode chosen in the overlay
+    uint8_t def;                                         // 1: the real mode rules
+    uint8_t plugin_active;                               // "the game has asked for the mode"
+    uint8_t res;                                         // handheld/docked resolution choice (unused here)
+    uint8_t was_ddr_used;
+} __attribute__((packed));
+
+static_assert(sizeof(ReverseNxBlock) == 9, "ReverseNX-RT block is 9 bytes");
+
 SharedMemory g_memory{};
 bool g_mapped = false;
 uint8_t *g_base = nullptr;
 FpsBlock *g_block = nullptr;
+ReverseNxBlock *g_reverse = nullptr;
+const ReverseNxBlock *g_adopted_reverse = nullptr;
+uint64_t g_reverse_retry_tick = 0;
+bool g_logged_reverse = false;
+int g_saved_mode = -2;                                   // (unread; -1 none, 0 handheld, 1 docked)
 int g_attempts = 0;
 bool g_logged_failure = false;
 bool g_logged_ready = false;
@@ -98,6 +119,63 @@ FpsBlock *find_block(void)
             return reinterpret_cast<FpsBlock *>(g_base + off);
     }
     return nullptr;
+}
+
+ReverseNxBlock *find_reverse_block(void)
+{
+    if (!g_base) return nullptr;
+    for (size_t off = 0; off + sizeof(uint32_t) <= kPageSize; off += 4) {
+        if (read_u32(g_base + off) == kReverseMagic)
+            return reinterpret_cast<ReverseNxBlock *>(g_base + off);
+    }
+    return nullptr;
+}
+
+/* The mode saved with "Save current settings" in the ReverseNX-RT overlay:
+ * sdmc:/SaltySD/plugins/ReverseNX-RT/<title id>.dat, 8 bytes: "NXRT", version,
+ * isDocked, handheld resolution, docked resolution. The overlay only writes it;
+ * a game's plugin reads it at boot. No file means the system decides. */
+int saved_reverse_mode(void)
+{
+    if (g_saved_mode != -2) return g_saved_mode;
+    g_saved_mode = -1;
+    u64 title = 0;
+    if (R_SUCCEEDED(svcGetInfo(&title, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0))) {
+        char path[80];
+        snprintf(path, sizeof path, "sdmc:/SaltySD/plugins/ReverseNX-RT/%016llX.dat", (unsigned long long)title);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            uint8_t data[8] = {};
+            size_t n = fread(data, 1, sizeof data, f);
+            fclose(f);
+            if (n >= 6 && memcmp(data, "NXRT", 4) == 0 && data[4] >= 1 && data[5] <= 1) {
+                g_saved_mode = data[5] ? 1 : 0;
+                fprintf(stderr, "[saltynx] ReverseNX-RT saved mode: %s\n", g_saved_mode ? "docked" : "handheld");
+            }
+        }
+    }
+    return g_saved_mode;
+}
+
+/* Take a block found in the page or newly reserved: zero it once, set the magic and
+ * apply the saved mode (or let the system decide). */
+ReverseNxBlock *adopt_reverse_block(ReverseNxBlock *b)
+{
+    if (!b) return nullptr;
+    if (b != g_adopted_reverse) {
+        memset(b, 0, sizeof *b);
+        b->magic = kReverseMagic;
+        const int saved = saved_reverse_mode();
+        b->def = saved < 0 ? 1 : 0;
+        b->is_docked = saved > 0 ? 1 : 0;
+        g_adopted_reverse = b;
+        if (!g_logged_reverse) {
+            g_logged_reverse = true;
+            unsigned offset = g_base ? static_cast<unsigned>(reinterpret_cast<const uint8_t *>(b) - g_base) : 0;
+            fprintf(stderr, "[saltynx] ReverseNX-RT block ready at page offset 0x%X\n", offset);
+        }
+    }
+    return b;
 }
 
 Result reserve_block(Service *s, uint64_t size, uint64_t *offset)
@@ -206,6 +284,7 @@ bool attach_existing(void)
     g_block = b;
     seed_block(b);
     warn_ready(b);
+    g_reverse = adopt_reverse_block(find_reverse_block());
     return true;
 }
 
@@ -259,6 +338,13 @@ bool connect_once(bool allow_sm_release)
                     ready = true;
                 }
             }
+            ReverseNxBlock *rev = find_reverse_block();
+            if (!rev) {
+                uint64_t off = 0;
+                if (R_SUCCEEDED(reserve_block(&s, sizeof(ReverseNxBlock), &off)) && off + sizeof(ReverseNxBlock) <= kPageSize)
+                    rev = reinterpret_cast<ReverseNxBlock *>(g_base + off);
+            }
+            g_reverse = adopt_reverse_block(rev);
         }
 
         end_session(&s);
@@ -334,8 +420,39 @@ void heartbeat(uint32_t width, uint32_t height)
 
 extern "C" void gunstars_saltynx_init(void)
 {
-    if (attach_existing()) return;
+    if (attach_existing()) {
+        if (!g_reverse) connect_once(false);          /* (page from an older build: add the reverse block) */
+        return;
+    }
     connect_once(false);
+}
+
+/* The docked flag to obey: ReverseNX-RT's fake mode when it chose one, otherwise
+ * the real mode. pluginActive is set on every check so the overlay shows its controls,
+ * and with def set the real mode is mirrored into the block for the overlay. */
+extern "C" int gunstars_saltynx_docked(int real_docked)
+{
+    const int real = real_docked ? 1 : 0;
+    ReverseNxBlock *r = g_reverse;
+    if (!r || r->magic != kReverseMagic) {
+        r = adopt_reverse_block(find_reverse_block());
+        if (r) g_reverse = r;
+        else {
+            const uint64_t now = armGetSystemTick(), freq = armGetSystemTickFreq();
+            if (!g_reverse_retry_tick || !freq || now - g_reverse_retry_tick >= freq) {
+                g_reverse_retry_tick = now;
+                connect_once(g_attempts >= 3);
+                r = g_reverse;
+            }
+        }
+    }
+    if (!r || r->magic != kReverseMagic) return real;
+    r->plugin_active = 1;
+    if (r->def) {
+        r->is_docked = static_cast<uint8_t>(real);
+        return real;
+    }
+    return r->is_docked ? 1 : 0;
 }
 
 extern "C" void gunstars_saltynx_frame(uint32_t width, uint32_t height)

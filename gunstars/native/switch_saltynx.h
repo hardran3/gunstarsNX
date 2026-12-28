@@ -1,4 +1,5 @@
-/* SaltyNX FPS support for the Switch build (Status Monitor Overlay and forks). */
+/* SaltyNX support for the Switch build: FPS for Status Monitor Overlay and forks, and the
+ * handheld/docked mode chosen in the ReverseNX-RT overlay. */
 #ifndef GUNSTARS_SWITCH_SALTYNX_H
 #define GUNSTARS_SWITCH_SALTYNX_H
 
@@ -13,6 +14,8 @@ extern "C" {
 void gunstars_saltynx_init(void);
 /* Call after each presented frame with the displayed width and height. */
 void gunstars_saltynx_frame(uint32_t width, uint32_t height);
+/* The docked flag to obey: the real mode, unless ReverseNX-RT chose a fake one. */
+int gunstars_saltynx_docked(int real_docked);
 #endif
 
 #ifdef __cplusplus

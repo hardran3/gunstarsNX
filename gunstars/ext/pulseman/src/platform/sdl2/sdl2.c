@@ -6,6 +6,7 @@
 #include <switch.h>
 #include <malloc.h>
 #include "switch_saltynx.h"
+#include "switch_clock.h"
 #include "switch_gles.h"
 typedef swgl_renderer sdl_ren;
 typedef swgl_texture sdl_tex;
@@ -3487,22 +3488,29 @@ static void draw(sdl *s)
 static void window_event(sdl *s, const SDL_WindowEvent *e)
 {
     int full = is_fullscreen(s);
+#ifdef __SWITCH__
+    (void)full;                                           /* (the window is always full screen; no size is saved) */
+#endif
     switch (e->event) {
     case SDL_WINDOWEVENT_FOCUS_LOST:                      /* (the game goes on: Esc pauses it) */
         memset(s->down, 0, sizeof s->down);               /* (no key stays held) */
         break;
     case SDL_WINDOWEVENT_SIZE_CHANGED:
+#ifndef __SWITCH__
         if (!full) {
             mdrt_settings_set_int(s->set, "window.width", e->data1);
             mdrt_settings_set_int(s->set, "window.height", e->data2);
         }
+#endif
         s->redraw = 1;
         break;
     case SDL_WINDOWEVENT_MOVED:
+#ifndef __SWITCH__
         if (!full) {
             mdrt_settings_set_int(s->set, "window.x", e->data1);
             mdrt_settings_set_int(s->set, "window.y", e->data2);
         }
+#endif
         break;
     case SDL_WINDOWEVENT_EXPOSED: s->redraw = 1; break;
     default: break;
@@ -3744,6 +3752,34 @@ static void net_begin(sdl *s)
     }
 }
 
+#ifdef __SWITCH__
+/* SDL's own dock handling follows the real console mode. ReverseNX-RT can choose a
+ * fake mode while the game runs, so check the mode it gives every 100 ms and resize
+ * the window to match: 1280x720 handheld, 1920x1080 docked. */
+static void switch_mode_poll(sdl *s)
+{
+    static Uint32 next;
+    if (!s->win) return;
+    Uint32 now = SDL_GetTicks();
+    if ((Sint32)(next - now) > 0) return;
+    next = now + 100;
+    int docked = gunstars_saltynx_docked(appletGetOperationMode() == AppletOperationMode_Console);
+    int tw = docked ? 1920 : 1280, th = docked ? 1080 : 720;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(s->win, &w, &h);
+    if (w != tw || h != th) {
+        SDL_SetWindowSize(s->win, tw, th);
+        set_vsync(s);                                    /* (the swap's surface is new: set the interval again) */
+        s->redraw = 1;
+    }
+    /* (the MMPX and xBR upscalers need more GPU: ask for the 460 MHz handheld profile) */
+    int heavy = s->upscale == MDRT_UPSCALE_MMPX2X || s->upscale == MDRT_UPSCALE_MMPX4X
+             || s->upscale == MDRT_UPSCALE_XBR2X || s->upscale == MDRT_UPSCALE_XBR3X || s->upscale == MDRT_UPSCALE_XBR4X;
+    gunstars_clock_set(heavy);
+    gunstars_clock_poll();
+}
+#endif
+
 const char *mdrt_sdl_home(const char *app)
 {
 #ifdef __SWITCH__
@@ -3805,7 +3841,7 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     if (!cfg->fm_core) cfg->fm_core = mdrt_fm_core();
 #ifdef __SWITCH__
     int w = 1280, h = 720;
-    if (appletGetOperationMode() == AppletOperationMode_Console) { w = 1920; h = 1080; }
+    if (gunstars_saltynx_docked(appletGetOperationMode() == AppletOperationMode_Console)) { w = 1920; h = 1080; }
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
@@ -3905,6 +3941,9 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
             }
         } while (SDL_PollEvent(&e));
         if (s->thread && SDL_AtomicGet(&s->done) && !SDL_AtomicGet(&s->stop)) break;   /* the game ended by itself */
+#ifdef __SWITCH__
+        switch_mode_poll(s);
+#endif
         read_buttons(s);
         text_input_sync(s);
         draw(s);
@@ -3968,6 +4007,7 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     }
 #ifdef __SWITCH__
     if (swren) swgl_shutdown(swren);
+    gunstars_clock_shutdown();
 #endif
     SDL_Quit();
     return 0;
