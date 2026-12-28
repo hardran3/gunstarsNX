@@ -29,6 +29,7 @@
 #include "z80.h"
 #ifdef __SWITCH__
 #include <switch.h>
+#include "build_id.h"
 #endif
 
 #ifndef GUNSTAR_VERSION
@@ -409,7 +410,7 @@ int main(int argc, char **argv)
 #ifdef __SWITCH__
     if (freopen("sdmc:/switch/gunstarsNX/gunstars.log", "w", stderr)) {
         setvbuf(stderr, NULL, _IONBF, 0);
-        fprintf(stderr, "gunstars %s starting (dir %s)\n", GUNSTAR_VERSION, home ? home : "not set");
+        fprintf(stderr, "gunstars %s starting (Switch build %s, dir %s)\n", GUNSTAR_VERSION, GUNSTAR_BUILD, home ? home : "not set");
     }
 #else
     (void)home;

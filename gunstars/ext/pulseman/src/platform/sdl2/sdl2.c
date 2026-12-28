@@ -3210,11 +3210,11 @@ static void fps_draw(sdl *s, const SDL_Rect *dst, int cols, int lines)
 {
     uint32_t now = SDL_GetTicks();
     int made = SDL_AtomicGet(&s->frames_made);
-    if (!s->fps_since || now - s->fps_since > 2000) {     /* (from the start, or after a pause: anew) */
+    if (!s->fps_since || now - s->fps_since > 4000) {     /* (from the start, or after a pause: anew) */
         s->fps_since = now;
         s->fps_frames = made;
         s->fps_tenths = -1;
-    } else if (now - s->fps_since >= 500) {
+    } else if (now - s->fps_since >= 2000) {               /* (two seconds: a steadier reading) */
         s->fps_tenths = (int)((int64_t)(made - s->fps_frames) * 10000 / (int64_t)(now - s->fps_since));
         s->fps_since = now;
         s->fps_frames = made;

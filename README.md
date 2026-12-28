@@ -15,8 +15,9 @@ It runs on a Switch under Atmosphère (homebrew menu or title override). Seen on
 - Audio at 48 kHz through libnx `audren`; game, render and audio threads pinned to cores 0, 1 and 2.
 - On-screen messages, FPS counter, SaltyNX FPS block for Status Monitor Overlay, software keyboard, `sdmc:/` ROM browser.
 - Controls page on the Switch: game buttons and system buttons (menu, rewind, fast-forward) mapped to controller buttons.
+- Online play with a PC running upstream gunstars 0.2.2 (the Switch reports the upstream build id for netplay).
 
-Not tested yet: netplay, software keyboard on hardware, docked 1080p, sleep/wake, long audio runs.
+Not tested yet: netplay between two Switches, software keyboard on hardware, docked 1080p, sleep/wake, long audio runs.
 
 See [PORTING_PLAN.md](PORTING_PLAN.md) for the full plan, issues and test notes.
 

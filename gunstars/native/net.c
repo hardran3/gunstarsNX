@@ -19,6 +19,15 @@
 #include "mdrt/net_udp.h"
 #include "build_id.h"
 
+/* Netplay's identity names the code both machines run. The Switch port's game and console code
+ * matches upstream gunstars 0.2.2 (bb41264b475c) and differs only in its platform layer, so it
+ * reports that build: it can play with desktop 0.2.2 games. The port's own commit is in the log. */
+#ifdef __SWITCH__
+#define GUNSTAR_NET_BUILD "bb41264b475c"
+#else
+#define GUNSTAR_NET_BUILD GUNSTAR_BUILD
+#endif
+
 static mdrt_udp *udp;                   /* the command line's session (net) and its link */
 static mdrt_net *net;
 static mdrt *console;
@@ -45,7 +54,7 @@ const char *native_net_identity(const char *version, const char *setup)
     static char identity[256];
     uint64_t h = 0xCBF29CE484222325ull;                   /* (the command line's part, hashed: the string stays short) */
     for (const char *s = setup ? setup : ""; *s; s++) h = (h ^ (uint8_t)*s) * 0x100000001B3ull;
-    snprintf(identity, sizeof identity, "gunstar %s %s, Gunstar Heroes (U) 7721e302, setup %016llx", version, GUNSTAR_BUILD,
+    snprintf(identity, sizeof identity, "gunstar %s %s, Gunstar Heroes (U) 7721e302, setup %016llx", version, GUNSTAR_NET_BUILD,
              (unsigned long long)h);
     return identity;
 }
