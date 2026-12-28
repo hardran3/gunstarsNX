@@ -189,9 +189,13 @@ void ObjectsSpawn(void)
 {
     if (bit8(v_cameraHold, 6) || bit8(v_cameraHold, 5)) return;
     if (rd16(v_camSpeedX) & 0x8000) return;
-    uint16_t pad = game_wide ? GAME_WIDE_PAD : 0;
     for (;;) {
         uint32_t entry = bus_rd32(rd32(v_layout));
+        /* Wide gameplay spawns ordinary enemies at the wide edge. Special-slot entries (spawners,
+         * bosses, items) keep their original timing, so they cannot collide with the object
+         * already in their single slot. */
+        uint16_t from = bus_rd16(entry + 8), to = bus_rd16(entry + 0xA);
+        uint16_t pad = (game_wide && from >= 0xCB00 && to <= 0xDE80 && to > from) ? GAME_WIDE_PAD : 0;
         if ((int16_t)(rd16(v_camX) + 0x140 + pad) < (int16_t)bus_rd16(entry)) return;
         ObjectSpawn(entry);
         wr32(v_layout, rd32(v_layout) + 4);

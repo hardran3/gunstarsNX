@@ -128,7 +128,7 @@ void SpaceSpawnRight(uint16_t type, uint16_t d5, uint16_t d6)
     if (!SpawnSlot(&slot, &t)) return;
     wr16(slot + O_TYPE, type);
     wr16(slot + O_Y, (uint16_t)(d5 + d6));
-    wr16(slot + O_X, 0x1CF);
+    wr16(slot + O_X, (uint16_t)(wide_right() + 0xF));
     SpaceEvent00();
 }
 
@@ -139,7 +139,7 @@ void SpaceSpawnRightArg(uint16_t arg, uint16_t type, uint16_t d5, uint16_t d6)
     if (!SpawnSlot(&slot, &t)) return;
     wr16(slot + O_TYPE, type);
     wr16(slot + O_Y, (uint16_t)(d5 + d6));
-    wr16(slot + O_X, 0x1CF);
+    wr16(slot + O_X, (uint16_t)(wide_right() + 0xF));
     wr16(slot + 0x48, arg);
 }
 
@@ -156,7 +156,10 @@ uint16_t SpaceSpawn4B4(void)
 static void spawn_fill(uint16_t slot, uint32_t list)
 {
     wr16(slot + O_TYPE, rom16(list));
-    wr16(slot + O_X, rom16(list + 2));
+    uint16_t x = rom16(list + 2);
+    if (x == 0x71) x = (uint16_t)(wide_left() - 0xF);
+    else if (x == 0x1CF) x = (uint16_t)(wide_right() + 0xF);
+    wr16(slot + O_X, x);
     wr16(slot + O_Y, rom16(list + 4));
     wr16(slot + 6, rom16(list + 6));
 }
@@ -376,7 +379,7 @@ void SpaceEvent5C(void)
     if (!SpawnSlot(&slot, &t)) return;
     wr16(slot + O_TYPE, 0x4A4);
     wr16(slot + 6, 4);
-    wr16(slot + O_X, 0x1CF);
+    wr16(slot + O_X, (uint16_t)(wide_right() + 0xF));
     wr16(slot + O_Y, 0x100);
     uint16_t a4 = slot;
     uint16_t d6 = (uint16_t)-50;
@@ -384,7 +387,7 @@ void SpaceEvent5C(void)
         if (!SlotFreeHigh(&slot, &t)) return;
         wr16(slot + O_TYPE, 0x4D4);
         wr16(slot + 6, 0x2C);
-        wr16(slot + O_X, 0x1CF);
+        wr16(slot + O_X, (uint16_t)(wide_right() + 0xF));
         wr16(slot + O_Y, 0x16F);
         wr16(slot + 0x58, 0);
         wr16(slot + 0x5A, d6);
@@ -462,7 +465,7 @@ void SpaceEvent80(void)
     uint16_t slot, t;
     if (!SpawnSlot(&slot, &t)) return;
     wr16(slot + O_TYPE, 0x51C);
-    wr16(slot + O_X, 0x40);
+    wr16(slot + O_X, (uint16_t)(wide_left() - 0x40));
     wr16(slot + 0x4A, 0);
     wr16(slot + 0x4C, 0);
 }
@@ -2772,7 +2775,7 @@ void Space4C4Step2C(uint16_t obj, uint16_t d5)
 void Space4C4Step18(uint16_t obj)
 {
     Space4C4Move(obj);
-    if (below(obj + O_X, 0x78)) remove_obj(obj);
+    if (below(obj + O_X, (uint16_t)(wide_left() - 8))) remove_obj(obj);
 }
 
 /* $04A266. Kind $34: from the right at $E8. */
@@ -2834,7 +2837,7 @@ void Space4C4Step4C(uint16_t obj)
 void Space4C4Step40(uint16_t obj)
 {
     Space4C4Move(obj);
-    if (!below(obj + O_X, 0x1C8)) remove_obj(obj);
+    if (!below(obj + O_X, (uint16_t)(wide_right() + 8))) remove_obj(obj);
 }
 
 /* $04A31A. Kinds $54, $5C: from the right at $100. */
@@ -2850,7 +2853,7 @@ void Space4C4Step54(uint16_t obj)
 static void flier_weave(uint16_t obj)
 {
     wr16(obj + 0x56, rd16(obj + 0x56) & 0x1FE);
-    if (below(obj + O_X, 0x78)) {
+    if (below(obj + O_X, (uint16_t)(wide_left() - 8))) {
         remove_obj(obj);
         return;
     }
@@ -2877,7 +2880,7 @@ static void flier_left(uint16_t obj)
 {
     next(obj, 4);
     wr16(obj + 0x4E, (uint16_t)(rd16(0xDFFC) + 0x1F0));
-    wr16(obj + O_X, 0x71);
+    wr16(obj + O_X, (uint16_t)(wide_left() - 0xF));
 }
 
 /* $04A358. Kind $64: from the left at $A8. */
@@ -2898,7 +2901,7 @@ void Space4C4Step6C(uint16_t obj)
 static void flier_dash(uint16_t obj)
 {
     add32(obj + O_X, 0x64000);
-    if (!below(obj + O_X, 0x1C8)) remove_obj(obj);
+    if (!below(obj + O_X, (uint16_t)(wide_right() + 8))) remove_obj(obj);
 }
 
 /* $04A380. Right to +$4E, then down fast (removed past $170). */
@@ -2931,7 +2934,7 @@ void Space4C4Step74(uint16_t obj)
     wr16(obj + 0x26, 4);
     wr16(obj + 0x56, 0x100);
     wr16(obj + 0x5C, 0x28);
-    wr16(obj + O_X, 0x1C8);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 8));
     wr16(obj + O_Y, (uint16_t)((rd16(v_randomSeed) & 0x7F) + 0xC0));
 }
 
@@ -3189,8 +3192,8 @@ void Space4D0Step20(uint16_t obj)
     uint16_t slot, t;
     if (!SlotFreeMid(&slot, &t)) return;
     wr16(slot + O_TYPE, 0x4CC);
-    wr16(slot + O_X, 0x71);
-    if (rd16(obj + O_STATE) == 0x24) wr16(slot + O_X, 0x1CF);
+    wr16(slot + O_X, (uint16_t)(wide_left() - 0xF));
+    if (rd16(obj + O_STATE) == 0x24) wr16(slot + O_X, (uint16_t)(wide_right() + 0xF));
     wr16(slot + 6, 1);
     uint16_t d0 = rd16(v_randomSeed) & 0x3F;
     wr16(slot + O_Y, (uint16_t)(d0 + (low ? 0x118 : 0x98)));
@@ -3269,7 +3272,7 @@ void Space4D4Step18(uint16_t obj)
 {
     next(obj, 4);
     wr16(obj + 0x48, (uint16_t)((rd8(v_randomSeed) & 0x1F) + 0x10));
-    wr16(obj + O_X, 0x1C4);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 4));
     wr16(obj + O_Y, (uint16_t)((rd16(v_randomSeed) & 0x3F) + 0xE0));
     wr32(obj + 0x18, 0xFFFDE000);
     if ((int16_t)(rd16(PlayerTarget() + O_Y) - rd16(obj + O_Y)) < 0) wr32(obj + 0x1C, 0xFFFF2000);
@@ -3496,7 +3499,7 @@ void Space4D4Run(uint16_t obj)
 void Space4D4(uint16_t obj)
 {
     Space4D4Run(obj);
-    if (below(obj + O_X, 0x58) || !below(obj + O_X, 0x1E8) || below(obj + O_Y, 0x70)
+    if (below(obj + O_X, (uint16_t)(wide_left() - 0x28)) || !below(obj + O_X, (uint16_t)(wide_right() + 0x28)) || below(obj + O_Y, 0x70)
         || !below(obj + O_Y, 0x188))
         remove_obj(obj);
 }
@@ -3520,7 +3523,7 @@ void Space4D8Run(uint16_t obj)
         if (SlotFreeMid(&slot, &t)) {
             wr16(slot + O_TYPE, 0x4D4);
             wr16(slot + 6, 0x18);
-            wr16(slot + O_X, 0x1CF);
+            wr16(slot + O_X, (uint16_t)(wide_right() + 0xF));
             wr16(slot + O_Y, 0x16F);
         }
     }
@@ -4320,7 +4323,7 @@ void Boss548Start(uint16_t obj)
     wr8(obj + 0x21, 0x20);
     wr8(obj + 0x23, 0x20);
     wr32(obj + 0x28, 0xEE0CF010);
-    wr16(obj + O_X, 0x220);
+    wr16(obj + O_X, (uint16_t)(wide_right() + 0x60));
     wr16(obj + O_Y, 0x118);
     wr16(obj + 0x58, 0);
     wr16(obj + 0x5A, 0);
@@ -4908,13 +4911,13 @@ void Boss548Bounce(uint16_t obj)
         add16(obj + 0x48, 0xFFFF);
         return;
     }
-    if (below(obj + O_X, 0x7C)) {
+    if (below(obj + O_X, (uint16_t)(wide_left() - 4))) {
         wr16(obj + 0x18, 5);
         set8(obj + 0x0E, 3);
         add16(obj + 0x48, 0xFFFF);
         return;
     }
-    if (below(obj + O_X, 0x1C4)) return;
+    if (below(obj + O_X, (uint16_t)(wide_right() + 4))) return;
     wr16(obj + 0x18, 0xFFFB);
     clr8(obj + 0x0E, 3);
     add16(obj + 0x48, 0xFFFF);
@@ -5102,7 +5105,7 @@ static void stage6_soldiers(uint16_t obj)
     uint16_t d2 = (uint16_t)(tab16(0x04FCC6, d1) - rd16(v_planes));
     if (!(d2 & 0x8000)) return;
     add16(obj + 0x4C, 4);
-    d2 = (uint16_t)(d2 + 0x1D0);
+    d2 = (uint16_t)(d2 + wide_right() + 0x10);
     uint16_t slot, t;
     if (!SpawnSlot(&slot, &t)) return;
     d1 = (uint16_t)(d1 + 2);
@@ -5116,7 +5119,7 @@ static void stage6_soldiers(uint16_t obj)
  * $50F3A) */
 static void stage6_column(void)
 {
-    uint16_t d1 = (uint16_t)(0xA54 - rd16(v_planes)), d2 = 0x108;
+    uint16_t d1 = (uint16_t)(0xA54 + (wide_right() - 0x1C0) - rd16(v_planes)), d2 = 0x108;
     uint32_t a1 = 0x050F3A;
     for (int i = 0; i < 7; i++) {
         uint16_t slot, t;

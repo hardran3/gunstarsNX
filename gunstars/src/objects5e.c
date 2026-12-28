@@ -669,7 +669,7 @@ static void b58c_choose(uint16_t obj)
             return;
         }
         if ((int16_t)(d0 - 0x5C) >= 0) {
-            if (below(obj + O_X, 0xB3) || !below(obj + O_X, 0x18D)) {
+            if (below(obj + O_X, wide_left_in(0x33)) || !below(obj + O_X, wide_right_in(0x33))) {
                 b58c_pause3c(obj);
                 return;
             }
@@ -729,7 +729,7 @@ void Boss58CStep0C(uint16_t obj)
 /* $05EB42. Step $44: backing away ($B000) until out of x $B3-$18D: then step 8. */
 void Boss58CStep44(uint16_t obj)
 {
-    if (below(obj + O_X, 0xB3) || !below(obj + O_X, 0x18D)) {
+    if (below(obj + O_X, wide_left_in(0x33)) || !below(obj + O_X, wide_right_in(0x33))) {
         wr16(obj + O_STATE, 8);
         wr16(obj + 0x48, 0);
         return;
@@ -3295,8 +3295,8 @@ void Bounce5DC(uint16_t obj)
         add32(obj + 0x1C, ((uint32_t)rd16(v_randomSeed) << 3) & 0x7FFFF);
     }
     if (rd16(obj + 0x18) & 0x8000) {
-        if (below(obj + O_X, 0x9C)) wr32(obj + 0x18, 0);
-    } else if (!below(obj + O_X, 0x1A4)) {
+        if (below(obj + O_X, wide_left_in(0x1C))) wr32(obj + 0x18, 0);
+    } else if (!below(obj + O_X, wide_right_in(0x1C))) {
         wr32(obj + 0x18, 0);
     }
 }

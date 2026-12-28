@@ -24,6 +24,75 @@ static uint16_t ax(void) { return rd16(v_planes); }
 static uint16_t ay(void) { return rd16(v_planes + 4); }
 static uint16_t bx(void) { return rd16(v_planes + 8); }
 static uint16_t by(void) { return rd16(v_planes + 0xC); }
+
+/* Wide gameplay: space's plane A is filled around the camera. Its plane anchor can sit off the
+ * camera, which leaves a wide edge outside the filled window. */
+static uint16_t a_fill_x(void)
+{
+    if (game_wide && rd16(v_stage4) == 0x14) return rd16(v_camX);
+    return ax();
+}
+
+/* Wide gameplay: the base's far background is a 320-pixel picture in the first 40 columns of
+ * plane B. The wide columns repeat its edges. 1 when the map changed. */
+static int base_sky_edges(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x10) return 0;
+    int changed = 0;
+    for (uint16_t r = 0; r < 16; r++) {
+        uint16_t row = (uint16_t)(MAP_B + (uint16_t)(r << 7));
+        for (uint16_t c = 0; c < 5; c++) {
+            uint16_t a = rd16((uint16_t)(row + c * 2));
+            uint16_t at = (uint16_t)(row + (uint16_t)(40 + c) * 2);
+            if (rd16(at) != a) { wr16(at, a); changed = 1; }
+            a = rd16((uint16_t)(row + (uint16_t)(35 + c) * 2));
+            at = (uint16_t)(row + (uint16_t)(59 + c) * 2);
+            if (rd16(at) != a) { wr16(at, a); changed = 1; }
+        }
+    }
+    return changed;
+}
+
+/* Wide gameplay: the space boss room's artwork starts at world x $C00, so the wide left columns
+ * have no tiles. Repeat its inner left columns into them. */
+static void space_boss_edges(uint16_t map, uint16_t rows)
+{
+    if (!game_wide || rd16(v_stage4) != 0x14 || rd16(v_cameraStep) != 0x3C) return;
+    for (uint16_t r = 0; r < rows; r++) {
+        uint16_t row = (uint16_t)(map + (uint16_t)(r << 7));
+        for (uint16_t c = 0; c < 5; c++)
+            wr16((uint16_t)(row + (uint16_t)(59 + c) * 2), rd16((uint16_t)(row + (uint16_t)(1 + c) * 2)));
+    }
+}
+/* Wide gameplay: Stage 6's control room overlay is 48 tiles wide (384 px), and the last room's
+ * background is a 40-tile mirrored picture. Mirror the edge tiles into the wide columns. */
+static int stage6_wide_edges(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x18) return 0;
+    int changed = 0;
+    int rush = rd16(v_checkpoint) == 0;
+    for (uint16_t r = 0; r < 32; r++) {
+        uint16_t row = (uint16_t)(MAP_B + (uint16_t)(r << 7));
+        if (rush) {
+            uint16_t a = rd16((uint16_t)(row + 60 * 2)) ^ 0x0800;
+            uint16_t at = (uint16_t)(row + 59 * 2);
+            if (rd16(at) != a) { wr16(at, a); changed = 1; }
+            a = rd16((uint16_t)(row + 43 * 2)) ^ 0x0800;
+            at = (uint16_t)(row + 44 * 2);
+            if (rd16(at) != a) { wr16(at, a); changed = 1; }
+        } else {
+            for (uint16_t c = 0; c < 5; c++) {
+                uint16_t a = rd16((uint16_t)(row + c * 2)) ^ 0x0800;
+                uint16_t at = (uint16_t)(row + (uint16_t)(63 - c) * 2);
+                if (rd16(at) != a) { wr16(at, a); changed = 1; }
+                a = rd16((uint16_t)(row + (uint16_t)(39 - c) * 2)) ^ 0x0800;
+                at = (uint16_t)(row + (uint16_t)(40 + c) * 2);
+                if (rd16(at) != a) { wr16(at, a); changed = 1; }
+            }
+        }
+    }
+    return changed;
+}
 static int a_up(void) { return (rd16(v_planeSpeeds + 4) & 0x8000) != 0; }
 static int a_left(void) { return (rd16(v_planeSpeeds) & 0x8000) != 0; }
 static int b_up(void) { return (rd16(v_planeSpeeds + 0xC) & 0x8000) != 0; }
@@ -142,19 +211,44 @@ static void column_b(uint16_t x, uint16_t y)
 }
 
 /* $00976C. Plane A's row coming into view ($80 above, $160 below), 16 chunks from $60 left. */
-void ScrollRowA(void) { row_a((uint16_t)(ax() - 0x60), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 16); }
+void ScrollRowA(void) { row_a((uint16_t)(a_fill_x() - 0x60), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 16); }
 
 /* $009790. The battleship's: 11 from $40 right. */
 void ScrollRowAShort(void) { row_a((uint16_t)(ax() + 0x40), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 11); }
 
 /* $0097B4. Plane A's column coming into view ($60 left, $180 right), from $80 above. */
-void ScrollColumnA(void) { column_a((uint16_t)(ax() + (a_left() ? -0x60 : 0x180)), (uint16_t)(ay() - 0x80)); }
+void ScrollColumnA(void)
+{
+    uint16_t x = (uint16_t)(a_fill_x() + (a_left() ? -0x60 : 0x180));
+    column_a(x, (uint16_t)(ay() - 0x80));
+    if (!game_wide || a_left()) return;
+    if (rd16(v_stage4) != 0x00 || rd16(v_checkpoint) != 4) return;
+    /* The ruins' map ends at x $2000. The extra wide columns past its right edge repeat the
+     * map's last two tile columns instead of wrapping to its start. */
+    uint16_t tile = (uint16_t)(x >> 3);
+    if (tile < 0x400) return;
+    uint16_t col = (uint16_t)(tile & 0x3F);
+    if (col >= 5) return;
+    uint16_t src = col & 1 ? 63 : 62;
+    for (uint16_t r = 0; r < 64; r++) {
+        uint16_t row = (uint16_t)(MAP_A + (uint16_t)(r << 7));
+        wr16((uint16_t)(row + col * 2), rd16((uint16_t)(row + src * 2)));
+    }
+}
 
 /* $0097D8. Plane B's row (at its y going up, $E0 below going down), from $60 left. */
-void ScrollRowB(void) { row_b((uint16_t)(bx() - 0x60), (uint16_t)(by() + (b_up() ? 0 : 0xE0))); }
+void ScrollRowB(void)
+{
+    row_b((uint16_t)(bx() - 0x60), (uint16_t)(by() + (b_up() ? 0 : 0xE0)));
+    base_sky_edges();
+}
 
 /* $0097F4. Plane B's column. */
-void ScrollColumnB(void) { column_b((uint16_t)(bx() + (b_left() ? -0x60 : 0x180)), by()); }
+void ScrollColumnB(void)
+{
+    column_b((uint16_t)(bx() + (b_left() ? -0x60 : 0x180)), by());
+    base_sky_edges();
+}
 
 /* ---- the DMA queue's entries: written downward from v_dmaQueue ---- */
 
@@ -310,7 +404,7 @@ void ColumnGather2(uint16_t col, uint16_t y, uint16_t *even, uint16_t *odd)
  * bit 4 of v_planeFlagsA two) */
 static void dma_column_a(void)
 {
-    uint16_t x = (uint16_t)(ax() + (a_left() ? -0x60 : 0x180)), y = (uint16_t)(ay() - 0x80);
+    uint16_t x = (uint16_t)(a_fill_x() + (a_left() ? -0x60 : 0x180)), y = (uint16_t)(ay() - 0x80);
     uint16_t q = rd16(v_dmaQueue), buf = rd16(v_columnBuffer);
     if (!bit8(v_planeFlagsA, 4)) {
         uint16_t col = (uint16_t)((x >> 2) & 0x7E);
@@ -444,13 +538,16 @@ static void fill(uint16_t layout, uint16_t blocks, uint16_t chunks, uint16_t map
 /* $0098AC. Plane A's buffer, all 16 x 16 chunks around the plane's position. */
 void PlaneAFill(void)
 {
-    fill(LAYOUT_A, BLOCKS_A, CHUNKS_A, MAP_A, (uint16_t)(ax() - 0x80), (uint16_t)(ay() - 0x80), 16, 0x1E00);
+    fill(LAYOUT_A, BLOCKS_A, CHUNKS_A, MAP_A, (uint16_t)(a_fill_x() - 0x80), (uint16_t)(ay() - 0x80), 16, 0x1E00);
+    space_boss_edges(MAP_A, 64);
 }
 
 /* $009AD0. Plane B's buffer, 8 rows of 16 chunks. */
 void PlaneBFill(void)
 {
     fill(LAYOUT_B, BLOCKS_B, CHUNKS_B, MAP_B, (uint16_t)(bx() - 0x80), by(), 8, 0xE00);
+    base_sky_edges();
+    space_boss_edges(MAP_B, 32);
 }
 
 /* a DMA's length and source registers written through their words in RAM ($FFF7F6 on: each
@@ -530,6 +627,17 @@ void PlaneBDma(void)
     z80_busreq(0);
     while (!(z80_busack() & 1)) {}
     cpu_set_sr(sr);
+}
+
+/* Wide gameplay: base edges added after the stage's first fill, when wide was not on yet. */
+void BaseWideSync(void)
+{
+    if (base_sky_edges()) PlaneBDma();
+}
+
+void Stage6WideSync(void)
+{
+    if (stage6_wide_edges()) PlaneBDma();
 }
 
 /* $00A692. Plane A drawn again where it is now: its buffer, the row and column due, all to VRAM. */

@@ -2684,6 +2684,7 @@ void Stage3Back08(void)
 /* $00715C */
 void Stage4Frame(void)
 {
+    BaseWideSync();
     int b = (rd16(v_gameFrames) & 2) != 0;
     wr16(v_palette + 0x22, b ? 0xEEE : 0xAEE);
     wr16(v_paletteTarget + 0x22, b ? 0xEEE : 0xAEE);
@@ -3606,6 +3607,7 @@ void Stage5Back18(void)
 void Stage6Frame(void)
 {
     Stage6Camera();
+    Stage6WideSync();
 }
 
 /* $008736 */
