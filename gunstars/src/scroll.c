@@ -535,11 +535,40 @@ static void fill(uint16_t layout, uint16_t blocks, uint16_t chunks, uint16_t map
     }
 }
 
+/* Wide gameplay: a room which starts at its map's left edge has no tiles in the wrapped columns
+ * 59..63, which the wide left band shows at the camera's start. Repeat the room's first five
+ * columns into them. This writes the collision map too, so the floor continues on the left.
+ * The dice palace rooms and the short corridor before the Core Guardian need it. */
+static int wide_left_repeat(uint16_t map, uint16_t rows)
+{
+    if (!game_wide) return 0;
+    uint16_t stage = rd16(v_stage4);
+    int room = stage == 0x0C ||
+               (stage == 0x14 && rd16(v_checkpoint) == 4 && rd16(v_cameraStep) != 0x3C);
+    if (!room) return 0;
+    if ((rd16(v_camX) & 0x1FF) >= 0x28) return 0;  /* only while the wrap columns are in the left band */
+    int changed = 0;
+    for (uint16_t r = 0; r < rows; r++) {
+        uint16_t row = (uint16_t)(map + (uint16_t)(r << 7));
+        if (!rd16(row)) continue;                  /* the row does not start with a tile */
+        uint16_t k;
+        for (k = 0; k < 5; k++) if (rd16((uint16_t)(row + (uint16_t)(59 + k) * 2))) break;
+        if (k < 5) continue;                      /* the map already has tiles there */
+        for (k = 0; k < 5; k++) {
+            uint16_t tile = rd16((uint16_t)(row + k * 2));
+            wr16((uint16_t)(row + (uint16_t)(59 + k) * 2), tile);
+        }
+        changed = 1;
+    }
+    return changed;
+}
+
 /* $0098AC. Plane A's buffer, all 16 x 16 chunks around the plane's position. */
 void PlaneAFill(void)
 {
     fill(LAYOUT_A, BLOCKS_A, CHUNKS_A, MAP_A, (uint16_t)(a_fill_x() - 0x80), (uint16_t)(ay() - 0x80), 16, 0x1E00);
     space_boss_edges(MAP_A, 64);
+    wide_left_repeat(MAP_A, 64);
 }
 
 /* $009AD0. Plane B's buffer, 8 rows of 16 chunks. */
@@ -548,6 +577,7 @@ void PlaneBFill(void)
     fill(LAYOUT_B, BLOCKS_B, CHUNKS_B, MAP_B, (uint16_t)(bx() - 0x80), by(), 8, 0xE00);
     base_sky_edges();
     space_boss_edges(MAP_B, 32);
+    wide_left_repeat(MAP_B, 32);
 }
 
 /* a DMA's length and source registers written through their words in RAM ($FFF7F6 on: each
@@ -633,6 +663,15 @@ void PlaneBDma(void)
 void BaseWideSync(void)
 {
     if (base_sky_edges()) PlaneBDma();
+}
+
+/* Wide gameplay: keep the left edge repeat after a save-state load or a later map fill. */
+void WideLeftSync(void)
+{
+    int a = wide_left_repeat(MAP_A, 64);
+    int b = wide_left_repeat(MAP_B, 32);
+    if (a) PlaneADma();
+    if (b) PlaneBDma();
 }
 
 void Stage6WideSync(void)

@@ -2544,6 +2544,7 @@ void Stage3Frame(void)
 {
     Stage3Camera();
     call68k(step_routine(STAGE3_BACK, rd16(v_backStep)));
+    WideLeftSync();
 }
 
 /* $006D24 */
@@ -3203,6 +3204,7 @@ void Stage5Frame(void)
 {
     Stage5Camera();
     call68k(step_routine(STAGE5_BACK, rd16(v_backStep)));
+    WideLeftSync();
 }
 
 /* $007A42 */
