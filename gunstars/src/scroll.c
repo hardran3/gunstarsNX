@@ -64,6 +64,39 @@ static void space_boss_edges(uint16_t map, uint16_t rows)
             wr16((uint16_t)(row + (uint16_t)(59 + c) * 2), rd16((uint16_t)(row + (uint16_t)(1 + c) * 2)));
     }
 }
+/* Wide gameplay: the ruins' pyramid steps end at the original 4:3 right edge before the
+ * checkpoint top. Continue the stair wall into the wide right columns, keeping the existing top
+ * ledge tiles. The wall's 4x4 chunk texture shifts 4 rows down for each 4 columns right (the
+ * brickwork repeats diagonally), so the wall's columns 28..31 from 4 rows lower continue it
+ * (column 36 from 8 rows lower). */
+static int ruins_wide_steps(uint16_t map, uint16_t rows)
+{
+    if (!game_wide || rd16(v_stage4) != 0x00 || rd16(v_checkpoint) != 0) return 0;
+    uint16_t step = rd16(v_cameraStep);
+    if (step < 0x1C || step > 0x28) return 0;
+    uint16_t cam = rd16(v_camX);
+    if (cam < 0xEC0 || cam > 0xFC0) return 0;
+    const uint16_t dst = (uint16_t)((0x1100 >> 3) & 0x3F);
+    uint16_t lim = rows < 30 ? rows : 30;  /* the stair wall's rows; the rows below end at the lower stairs */
+    int changed = 0;
+    for (uint16_t r = 0; r < lim; r++) {
+        uint16_t row = (uint16_t)(map + (uint16_t)(r << 7));
+        for (uint16_t c = 0; c < 5; c++) {
+            uint16_t at = (uint16_t)(row + (uint16_t)((dst + c) & 0x3F) * 2);
+            uint16_t cur = rd16(at);
+            if (cur && (cur & 0x7FF) != 0x1CD && (cur & 0x7FF) != 0x1EB) continue;  /* keep the solid stair tiles */
+            uint16_t sr = (uint16_t)(r + 4 + 4 * (c >> 2));
+            while (sr >= 32) sr -= 9;          /* columns 28..31 repeat every 9 rows */
+            uint16_t sc = (uint16_t)(28 + (c & 3));
+            uint16_t tile = rd16((uint16_t)(map + (uint16_t)(sr << 7) + sc * 2));
+            if (!tile) continue;
+            wr16(at, tile);
+            changed = 1;
+        }
+    }
+    return changed;
+}
+
 /* Wide gameplay: Stage 6's control room overlay is 48 tiles wide (384 px), and the last room's
  * background is a 40-tile mirrored picture. Mirror the edge tiles into the wide columns. */
 static int stage6_wide_edges(void)
@@ -211,7 +244,11 @@ static void column_b(uint16_t x, uint16_t y)
 }
 
 /* $00976C. Plane A's row coming into view ($80 above, $160 below), 16 chunks from $60 left. */
-void ScrollRowA(void) { row_a((uint16_t)(a_fill_x() - 0x60), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 16); }
+void ScrollRowA(void)
+{
+    row_a((uint16_t)(a_fill_x() - 0x60), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 16);
+    ruins_wide_steps(MAP_A, 64);
+}
 
 /* $009790. The battleship's: 11 from $40 right. */
 void ScrollRowAShort(void) { row_a((uint16_t)(ax() + 0x40), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 11); }
@@ -221,6 +258,7 @@ void ScrollColumnA(void)
 {
     uint16_t x = (uint16_t)(a_fill_x() + (a_left() ? -0x60 : 0x180));
     column_a(x, (uint16_t)(ay() - 0x80));
+    ruins_wide_steps(MAP_A, 64);
     if (!game_wide || a_left()) return;
     if (rd16(v_stage4) != 0x00 || rd16(v_checkpoint) != 4) return;
     /* The ruins' map ends at x $2000. The extra wide columns past its right edge repeat the
@@ -536,9 +574,10 @@ static void fill(uint16_t layout, uint16_t blocks, uint16_t chunks, uint16_t map
 }
 
 /* Wide gameplay: a room which starts at its map's left edge has no tiles in the wrapped columns
- * 59..63, which the wide left band shows at the camera's start. Repeat the room's first five
- * columns into them. This writes the collision map too, so the floor continues on the left.
- * The dice palace rooms and the short corridor before the Core Guardian need it. */
+ * 59..63, which the wide left band shows at the camera's start. Continue the room's own repeating
+ * pattern into them: the dice palace room repeats every 8 columns, the corridor before the Core
+ * Guardian every 32 (16 for its wall bays), so columns 59..63 are the columns one pattern back.
+ * This writes the collision map too, so the floor continues on the left. */
 static int wide_left_repeat(uint16_t map, uint16_t rows)
 {
     if (!game_wide) return 0;
@@ -546,6 +585,7 @@ static int wide_left_repeat(uint16_t map, uint16_t rows)
     int room = stage == 0x0C ||
                (stage == 0x14 && rd16(v_checkpoint) == 4 && rd16(v_cameraStep) != 0x3C);
     if (!room) return 0;
+    uint16_t period = stage == 0x0C ? 8 : 32;
     if ((rd16(v_camX) & 0x1FF) >= 0x28) return 0;  /* only while the wrap columns are in the left band */
     int changed = 0;
     for (uint16_t r = 0; r < rows; r++) {
@@ -555,10 +595,10 @@ static int wide_left_repeat(uint16_t map, uint16_t rows)
         for (k = 0; k < 5; k++) if (rd16((uint16_t)(row + (uint16_t)(59 + k) * 2))) break;
         if (k < 5) continue;                      /* the map already has tiles there */
         for (k = 0; k < 5; k++) {
-            uint16_t tile = rd16((uint16_t)(row + k * 2));
+            uint16_t tile = rd16((uint16_t)(row + (uint16_t)((59 + k + period) & 0x3F) * 2));
             wr16((uint16_t)(row + (uint16_t)(59 + k) * 2), tile);
+            if (tile) changed = 1;
         }
-        changed = 1;
     }
     return changed;
 }
@@ -569,6 +609,7 @@ void PlaneAFill(void)
     fill(LAYOUT_A, BLOCKS_A, CHUNKS_A, MAP_A, (uint16_t)(a_fill_x() - 0x80), (uint16_t)(ay() - 0x80), 16, 0x1E00);
     space_boss_edges(MAP_A, 64);
     wide_left_repeat(MAP_A, 64);
+    ruins_wide_steps(MAP_A, 64);
 }
 
 /* $009AD0. Plane B's buffer, 8 rows of 16 chunks. */
@@ -677,6 +718,11 @@ void WideLeftSync(void)
 void Stage6WideSync(void)
 {
     if (stage6_wide_edges()) PlaneBDma();
+}
+
+void Stage0WideSync(void)
+{
+    if (ruins_wide_steps(MAP_A, 64)) PlaneADma();
 }
 
 /* $00A692. Plane A drawn again where it is now: its buffer, the row and column due, all to VRAM. */

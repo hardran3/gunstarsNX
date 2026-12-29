@@ -189,6 +189,7 @@ void Stage0Frame(void)
 {
     Stage0Camera();
     call68k(step_routine(STAGE0_BACK, rd16(v_backStep)));
+    Stage0WideSync();
 }
 
 /* $003B40 */

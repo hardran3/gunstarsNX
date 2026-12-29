@@ -800,6 +800,7 @@ void ColumnGather2(uint16_t col, uint16_t y, uint16_t *even, uint16_t *odd);/* $
 void ScrollFrame(void);                                              /* $00A37A */
 void BaseWideSync(void);                                             /* (Switch wide mode) */
 void WideLeftSync(void);                                             /* (Switch wide mode) */
+void Stage0WideSync(void);                                           /* (Switch wide mode) */
 void Stage6WideSync(void);                                           /* (Switch wide mode) */
 void ScrollPlaneAColumns(void);                                      /* $00A3B8 */
 void ScrollPlaneB(void);                                             /* $00A3F6 */

@@ -672,7 +672,9 @@ void DropshipAway(uint16_t obj)
 {
     if (dec(obj, 0x48)) {
         next(obj, 4);
-        wr16(obj + O_X, wide_left());
+        /* Keep the swoop start at the original left edge so its path stays parallel to
+         * the slope in wide mode too. */
+        wr16(obj + O_X, 0x80);
         wr16(obj + O_Y, 0x60);
         wr32(obj + 0x4C, 0x10000);
         wr16(obj + 0x48, 0x10);
