@@ -801,6 +801,7 @@ void ScrollFrame(void);                                              /* $00A37A 
 void BaseWideSync(void);                                             /* (Switch wide mode) */
 void WideLeftSync(void);                                             /* (Switch wide mode) */
 void Stage0WideSync(void);                                           /* (Switch wide mode) */
+void Stage1WideSync(void);                                           /* (Switch wide mode) */
 void Stage6WideSync(void);                                           /* (Switch wide mode) */
 void ScrollPlaneAColumns(void);                                      /* $00A3B8 */
 void ScrollPlaneB(void);                                             /* $00A3F6 */

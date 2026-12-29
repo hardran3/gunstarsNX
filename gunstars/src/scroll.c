@@ -97,6 +97,55 @@ static int ruins_wide_steps(uint16_t map, uint16_t rows)
     return changed;
 }
 
+/* Wide gameplay: the mine's vertical shafts have brown pipe walls only at the original 320-pixel
+ * left and right edges; the wide side bands show the background. Continue the right wall into its
+ * wide band with the right pillar's 4 tile columns, and fill the left wide band with the same
+ * tiles flipped left to right. 1 when the map changed. */
+static const uint16_t mine_left_pipe[4][4] = {
+    { 0x2060, 0x2061, 0x2061, 0x2857 },
+    { 0x2062, 0x2062, 0x2063, 0x2064 },
+    { 0x2065, 0x2065, 0x2066, 0x2064 },
+    { 0x2067, 0x2068, 0x2069, 0x206A },
+};
+static const uint16_t mine_right_pipe[4][4] = {
+    { 0x285F, 0x2061, 0x205E, 0x2061 },
+    { 0x206D, 0x2863, 0x206E, 0x2863 },
+    { 0x206F, 0x2866, 0x2070, 0x2866 },
+    { 0x206C, 0x2068, 0x2067, 0x2069 },
+};
+static int mine_pipe_row(uint16_t row, uint16_t col, int right)
+{
+    const uint16_t (*p)[4] = right ? mine_right_pipe : mine_left_pipe;
+    for (uint16_t i = 0; i < 4; i++) {
+        int ok = 1;
+        for (uint16_t k = 0; k < 4; k++)
+            if (rd16((uint16_t)(row + (uint16_t)((col + k) & 0x3F) * 2)) != p[i][k]) { ok = 0; break; }
+        if (ok) return 1;
+    }
+    return 0;
+}
+static int mine_wide_walls(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x04) return 0;
+    uint16_t t = (uint16_t)((rd16(v_camX) >> 3) & 0x3F);
+    int changed = 0;
+    for (uint16_t r = 0; r < 64; r++) {
+        uint16_t row = (uint16_t)(MAP_A + (uint16_t)(r << 7));
+        if (!mine_pipe_row(row, (uint16_t)(t + 0), 0) || !mine_pipe_row(row, (uint16_t)(t + 36), 1)) continue;
+        for (uint16_t k = 0; k < 5; k++) {
+            uint16_t src = (uint16_t)((t + 36 + (k & 3)) & 0x3F);
+            uint16_t tile = rd16((uint16_t)(row + src * 2));
+            uint16_t dst = (uint16_t)((t + 40 + k) & 0x3F);
+            uint16_t at = (uint16_t)(row + dst * 2);
+            if (!rd16(at) && tile) { wr16(at, tile); changed = 1; }
+            dst = (uint16_t)((t + 59 + k) & 0x3F);
+            at = (uint16_t)(row + dst * 2);
+            if (!rd16(at) && tile) { wr16(at, (uint16_t)(tile ^ 0x0800)); changed = 1; }
+        }
+    }
+    return changed;
+}
+
 /* Wide gameplay: Stage 6's control room overlay is 48 tiles wide (384 px), and the last room's
  * background is a 40-tile mirrored picture. Mirror the edge tiles into the wide columns. */
 static int stage6_wide_edges(void)
@@ -248,6 +297,7 @@ void ScrollRowA(void)
 {
     row_a((uint16_t)(a_fill_x() - 0x60), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 16);
     ruins_wide_steps(MAP_A, 64);
+    mine_wide_walls();
 }
 
 /* $009790. The battleship's: 11 from $40 right. */
@@ -259,6 +309,7 @@ void ScrollColumnA(void)
     uint16_t x = (uint16_t)(a_fill_x() + (a_left() ? -0x60 : 0x180));
     column_a(x, (uint16_t)(ay() - 0x80));
     ruins_wide_steps(MAP_A, 64);
+    mine_wide_walls();
     if (!game_wide || a_left()) return;
     if (rd16(v_stage4) != 0x00 || rd16(v_checkpoint) != 4) return;
     /* The ruins' map ends at x $2000. The extra wide columns past its right edge repeat the
@@ -610,6 +661,7 @@ void PlaneAFill(void)
     space_boss_edges(MAP_A, 64);
     wide_left_repeat(MAP_A, 64);
     ruins_wide_steps(MAP_A, 64);
+    mine_wide_walls();
 }
 
 /* $009AD0. Plane B's buffer, 8 rows of 16 chunks. */
@@ -723,6 +775,11 @@ void Stage6WideSync(void)
 void Stage0WideSync(void)
 {
     if (ruins_wide_steps(MAP_A, 64)) PlaneADma();
+}
+
+void Stage1WideSync(void)
+{
+    if (mine_wide_walls()) PlaneADma();
 }
 
 /* $00A692. Plane A drawn again where it is now: its buffer, the row and column due, all to VRAM. */

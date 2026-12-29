@@ -785,6 +785,7 @@ void Stage1Frame(void)
 {
     Stage1Camera();
     Stage1Back();
+    Stage1WideSync();
     LampColours();
 }
 
