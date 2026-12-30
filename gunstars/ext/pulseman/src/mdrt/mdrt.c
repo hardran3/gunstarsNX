@@ -43,6 +43,8 @@ struct mdrt {
     uint16_t *picture;          /* 320 x 240: the active picture (the centred 320 when wide) */
     uint16_t *wide_picture;     /* 400 x 240: the wide picture when wide is on */
     int wide;                   /* H40 extra columns each side (0: off) */
+    int wide_shift;             /* the original picture moved right inside the wide picture (pixels) */
+    int wide_left_clamp;        /* repeat plane B's active left edge in the left side band */
     int16_t *fm_buf, *psg_buf, *audio;
     uint32_t nudge;             /* the default HV counter's nudge, pixel clocks since the handshake */
     uint32_t now;               /* the client's position in the frame, master clocks */
@@ -102,6 +104,8 @@ static void start_beam(mdrt *m)
 {
     if (m->wide > 0 && m->wide_picture) {
         mdrt_vdp_beam_start_wide(&m->lines, &m->vdp, m->wide_picture, MDRT_VDP_MAX_WIDTH, m->wide);
+        mdrt_vdp_beam_set_shift(&m->lines, m->wide_shift);
+        mdrt_vdp_beam_set_left_clamp(&m->lines, m->wide_left_clamp);
         mdrt_vdp_beam_set_narrow(&m->lines, m->picture, 320);
     } else {
         mdrt_vdp_beam_start(&m->lines, &m->vdp, m->picture, 320);
@@ -191,11 +195,32 @@ int mdrt_set_wide(mdrt *m, int extra_columns)
     }
     if (m->wide != extra_columns) {
         m->wide = extra_columns;
+        m->wide_shift = 0;
         if (m->lines.drawn == 0 && m->now == 0) start_beam(m);   /* (not in a frame yet: from now) */
     }
     return 0;
 }
 int mdrt_wide(const mdrt *m) { return m->wide; }
+
+int mdrt_set_wide_shift(mdrt *m, int x_shift)
+{
+    if (x_shift < 0 || x_shift > MDRT_VDP_MAX_EXTRA * 4) return -1;
+    if (m->wide_shift != x_shift) {
+        m->wide_shift = x_shift;
+        if (m->lines.drawn == 0 && m->now == 0) start_beam(m);   /* (not in a frame yet: from now) */
+    }
+    return 0;
+}
+int mdrt_wide_shift(const mdrt *m) { return m->wide_shift; }
+
+int mdrt_set_wide_left_clamp(mdrt *m, int clamp)
+{
+    clamp = clamp != 0;
+    if (m->wide_left_clamp != clamp) m->wide_left_clamp = clamp;
+    return 0;
+}
+
+int mdrt_wide_left_clamp(const mdrt *m) { return m->wide_left_clamp; }
 
 /* a write to the new chip, then the time the hardware's busy flag asks for (the samples dropped) */
 static void fm_copy_write(mdrt_fm *f, int port, uint8_t value, uint32_t mclk)

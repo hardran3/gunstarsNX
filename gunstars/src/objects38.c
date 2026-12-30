@@ -411,6 +411,7 @@ void Weight(uint16_t obj)
 /* $03F564 */
 void Creeper(uint16_t obj)
 {
+    if (game_wide && rd16(v_stage4) == 0x08) return;   /* (the wide band stays clear of the hatch) */
     if ((int16_t)(rd16(obj + O_X) - wide_left_in(0x10)) >= 0 || (rd16(v_gameFrames) & 0x3F)) return;
     wr16(obj + O_X, (uint16_t)(rd16(obj + O_X) + 1));
 }

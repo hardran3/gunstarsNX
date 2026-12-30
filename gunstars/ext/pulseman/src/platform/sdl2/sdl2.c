@@ -773,12 +773,18 @@ static void apply_wide(sdl *s)
     int enabled = SDL_AtomicGet(&s->wide_want) != 0;
     int want = enabled ? MDRT_VDP_MAX_EXTRA : 0;
     if (s->o->wide_gameplay && !s->o->wide_gameplay(enabled, s->user)) want = 0;
-    if (mdrt_wide(s->m) == want) return;
-    if (mdrt_set_wide(s->m, want) < 0) {
-        fprintf(stderr, "switch: widescreen %s failed\n", want ? "on" : "off");
-        SDL_AtomicSet(&s->wide_want, mdrt_wide(s->m));
-        if (s->o->wide_gameplay) s->o->wide_gameplay(0, s->user);
+    if (mdrt_wide(s->m) != want) {
+        if (mdrt_set_wide(s->m, want) < 0) {
+            fprintf(stderr, "switch: widescreen %s failed\n", want ? "on" : "off");
+            SDL_AtomicSet(&s->wide_want, mdrt_wide(s->m));
+            if (s->o->wide_gameplay) s->o->wide_gameplay(0, s->user);
+        }
     }
+    int shift = want > 0 && s->o->wide_shift ? s->o->wide_shift(s->user) : 0;
+    if (shift < 0 || shift > MDRT_VDP_MAX_EXTRA * 4) shift = 0;
+    mdrt_set_wide_shift(s->m, shift);
+    int left_clamp = want > 0 && s->o->wide_left_clamp ? s->o->wide_left_clamp(s->user) : 0;
+    mdrt_set_wide_left_clamp(s->m, left_clamp);
 }
 #endif
 

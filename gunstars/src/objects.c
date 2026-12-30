@@ -139,9 +139,10 @@ uint16_t AngleIndex(uint16_t *angle)
 void ObjectRemoveOffscreen(uint16_t obj)
 {
     uint16_t pad = game_wide ? GAME_WIDE_PAD : 0;
+    uint16_t shift = game_wide ? (uint16_t)WideSceneShift() : 0;
     if ((int16_t)(rd16(obj + O_Y) - 0x88) < 0 || (int16_t)(rd16(obj + O_Y) - 0x1B0) >= 0
-        || (int16_t)(rd16(obj + O_X) - (0x70 - pad)) < 0
-        || (int16_t)(rd16(obj + O_X) - (0x1D0 + pad)) >= 0)
+        || (int16_t)(rd16(obj + O_X) - (0x70 - pad - shift)) < 0
+        || (int16_t)(rd16(obj + O_X) - (0x1D0 + pad - shift)) >= 0)
         wr16(obj + O_FLAGS, 0x1000);
 }
 

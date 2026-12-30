@@ -152,7 +152,8 @@ static uint16_t run_object(uint16_t obj, int draw)
         }
         if (!bit8(obj + O_FLAGS, 1)) return obj;
         uint16_t pad = game_wide ? GAME_WIDE_PAD : 0;
-        if ((uint16_t)(rd16(obj + O_X) - (0x70 - pad)) <= (uint16_t)(0x160 + 2 * pad)
+        uint16_t shift = game_wide ? (uint16_t)WideSceneShift() : 0;
+        if ((uint16_t)(rd16(obj + O_X) - (0x70 - pad - shift)) <= (uint16_t)(0x160 + 2 * pad)
             && (uint16_t)(rd16(obj + O_Y) - 0x40) <= 0x130) return obj;
     }
     ObjectClear(obj);
@@ -195,7 +196,8 @@ void ObjectsSpawn(void)
          * bosses, items) keep their original timing, so they cannot collide with the object
          * already in their single slot. */
         uint16_t from = bus_rd16(entry + 8), to = bus_rd16(entry + 0xA);
-        uint16_t pad = (game_wide && from >= 0xCB00 && to <= 0xDE80 && to > from) ? GAME_WIDE_PAD : 0;
+        uint16_t shift = game_wide ? (uint16_t)WideSceneShift() : 0;
+        uint16_t pad = (game_wide && from >= 0xCB00 && to <= 0xDE80 && to > from) ? (uint16_t)(GAME_WIDE_PAD - shift) : 0;
         if ((int16_t)(rd16(v_camX) + 0x140 + pad) < (int16_t)bus_rd16(entry)) return;
         ObjectSpawn(entry);
         wr32(v_layout, rd32(v_layout) + 4);

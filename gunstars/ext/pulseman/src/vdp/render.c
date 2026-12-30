@@ -45,11 +45,23 @@ static int output_width(const mdrt_vdp *v, int extra_columns)
 
 int mdrt_vdp_render_width(const mdrt_vdp *v, int extra_columns) { return output_width(v, extra_columns); }
 
+/* the x of the original picture's left edge: the side bands are equal, shifted right by x_shift
+ * (clamped so the active width stays inside the output) */
+static int wide_center(const mdrt_vdp *v, int extra_columns, int x_shift)
+{
+    int base_w = mdrt_vdp_width(v), out_w = output_width(v, extra_columns);
+    int center = (out_w - base_w) / 2;
+    if (base_w != 320 || extra_columns <= 0) return center;
+    if (x_shift < 0) x_shift = 0;
+    if (x_shift > center) x_shift = center;
+    return center + x_shift;
+}
+
 /* bug_x: plane A's left edge next to a window on the left (0 when none), in the plane's source
  * pixels. The partly shown plane A column there shows the tiles of the column after it (the
  * "window bug": the vdptest vector, docs/HARDWARE.md). In wide mode the output x is the source x
  * plus center; side columns clamp per-cell VSRAM columns to the active area's 0..19. */
-static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscroll, int plane, int out_w, int base_w, int center, int bug_x, struct layer *out)
+static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscroll, int plane, int out_w, int base_w, int center, int bug_x, int wide, struct layer *out)
 {
     static const int cells[4] = { 32, 64, 32, 128 };      /* R16: 00 32, 01 64, 11 128 */
     int w = cells[v->s.reg[16] & 3], h = cells[(v->s.reg[16] >> 4) & 3];
@@ -81,7 +93,7 @@ static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscrol
             vs = v->s.vsram[plane];
             end = center;
         } else if (fine > 0 && x < col_end) {             /* the partly shown column at the left */
-            vs = left;
+            vs = wide ? v->s.vsram[plane] : left;
             end = col_end;
         } else {
             int sx = x - center;
@@ -160,10 +172,10 @@ static void sprites(const mdrt_vdp *v, int line, int out_w, int center, struct l
 
 /* one line into o (active width, or wide with extra columns); each pixel's colour (palette << 4 |
  * index, 0 the backdrop) into idx too when it is given */
-static void draw_line(const mdrt_vdp *v, int line, int extra_columns, uint16_t *o, uint8_t *idx)
+static void draw_line(const mdrt_vdp *v, int line, int extra_columns, uint16_t *o, uint8_t *idx, int x_shift, int left_clamp)
 {
     int base_w = mdrt_vdp_width(v), out_w = output_width(v, extra_columns);
-    int center = (out_w - base_w) / 2;
+    int center = wide_center(v, extra_columns, x_shift);
     uint16_t back = v->s.cram[v->s.reg[7] & 0x3F];
     if (!(v->s.reg[1] & 0x40)) {                          /* R1 DISP off: the backdrop */
         for (int x = 0; x < out_w; x++) o[x] = back;
@@ -184,8 +196,11 @@ static void draw_line(const mdrt_vdp *v, int line, int extra_columns, uint16_t *
     int full = sw0 == 0 && sw1 == base_w;              /* (the HUD bar spans the screen) */
     int w0 = full && extra_columns > 0 ? 0 : center + sw0;
     int w1 = full && extra_columns > 0 ? out_w : center + sw1;
-    scroll_plane(v, line, tb, hsb, 1, out_w, base_w, center, 0, &b);
-    scroll_plane(v, line, ta, hsa, 0, out_w, base_w, center, (sw0 == 0 && sw1 > 0 && sw1 < base_w) ? sw1 : 0, &a);
+    scroll_plane(v, line, tb, hsb, 1, out_w, base_w, center, 0, extra_columns > 0, &b);
+    if (left_clamp && extra_columns > 0 && center > 0 && b.col[center] == 0) {
+        for (int x = 0; x < center; x++) { b.col[x] = 0; b.pri[x] = 0; }
+    }
+    scroll_plane(v, line, ta, hsa, 0, out_w, base_w, center, (sw0 == 0 && sw1 > 0 && sw1 < base_w) ? sw1 : 0, extra_columns > 0, &a);
     int lastw = (base_w >> 3) - 1;
     for (int x = w0; x < w1; x++) {
         int sx = x - center;
@@ -212,12 +227,17 @@ static void draw_line(const mdrt_vdp *v, int line, int extra_columns, uint16_t *
     }
 }
 
-void mdrt_vdp_render_lines_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to, int extra_columns)
+void mdrt_vdp_render_lines_wide_shift(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to, int extra_columns, int x_shift)
 {
     int height = mdrt_vdp_height(v);
     if (from < 0) from = 0;
     if (to > height) to = height;
-    for (int line = from; line < to; line++) draw_line(v, line, extra_columns, out + line * pitch, NULL);
+    for (int line = from; line < to; line++) draw_line(v, line, extra_columns, out + line * pitch, NULL, x_shift, 0);
+}
+
+void mdrt_vdp_render_lines_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to, int extra_columns)
+{
+    mdrt_vdp_render_lines_wide_shift(v, out, pitch, from, to, extra_columns, 0);
 }
 
 void mdrt_vdp_render_lines(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to)
@@ -227,9 +247,14 @@ void mdrt_vdp_render_lines(const mdrt_vdp *v, uint16_t *out, int pitch, int from
 
 void mdrt_vdp_render(const mdrt_vdp *v, uint16_t *out, int pitch) { mdrt_vdp_render_lines(v, out, pitch, 0, mdrt_vdp_height(v)); }
 
+void mdrt_vdp_render_wide_shift(const mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns, int x_shift)
+{
+    mdrt_vdp_render_lines_wide_shift(v, out, pitch, 0, mdrt_vdp_height(v), extra_columns, x_shift);
+}
+
 void mdrt_vdp_render_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns)
 {
-    mdrt_vdp_render_lines_wide(v, out, pitch, 0, mdrt_vdp_height(v), extra_columns);
+    mdrt_vdp_render_wide_shift(v, out, pitch, extra_columns, 0);
 }
 
 /* ---- the beam: a frame drawn a line at a time ------------------------------------------------ */
@@ -243,8 +268,8 @@ static void sync_narrow(mdrt_vdp_beam *b, int line)
 {
     if (b->extra <= 0) return;
     const mdrt_vdp *v = b->v;
-    int base_w = mdrt_vdp_width(v), out_w = output_width(v, b->extra);
-    int center = (out_w - base_w) / 2;
+    int base_w = mdrt_vdp_width(v);
+    int center = wide_center(v, b->extra, b->shift);
     memcpy(b->idx, b->widx + center, (size_t)base_w);
     if (b->narrow) {
         const uint16_t *src = b->out + line * b->pitch + center;
@@ -277,7 +302,7 @@ static void blank(mdrt_vdp_beam *b, int line, int from, int to)
 
 static void beam_draw_line(mdrt_vdp_beam *b, int line)
 {
-    draw_line(b->v, line, b->extra, b->out + line * b->pitch, beam_idx(b));
+    draw_line(b->v, line, b->extra, b->out + line * b->pitch, beam_idx(b), b->shift, b->left_clamp);
     sync_narrow(b, line);
 }
 
@@ -293,7 +318,7 @@ static void beam_hook(void *user, int what, unsigned changed)
     uint32_t offset = b->now - start;
     int disp = v->s.reg[1] & 0x40;
     int base_w = mdrt_vdp_width(v), out_w = output_width(v, b->extra);
-    int center = (out_w - base_w) / 2;
+    int center = wide_center(v, b->extra, b->shift);
     if (what >= 64) {                                     /* CRAM: recoloured */
         if (offset <= HBLANK_MCLKS && (disp || what - 64 == (v->s.reg[7] & 0x3F))) recolour(b, line);
     } else if (what == 7) {                               /* the backdrop: recoloured */
@@ -319,6 +344,8 @@ static void beam_start(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch, 
     b->now = 0;
     b->quiet = 0;
     b->extra = clamp_extra(extra_columns);
+    b->shift = 0;
+    b->left_clamp = 0;
     b->narrow = NULL;
     b->narrow_pitch = 0;
     memset(b->idx, 0, sizeof b->idx);
@@ -340,6 +367,16 @@ void mdrt_vdp_beam_set_narrow(mdrt_vdp_beam *b, uint16_t *out, int pitch)
 {
     b->narrow = out;
     b->narrow_pitch = pitch;
+}
+
+void mdrt_vdp_beam_set_shift(mdrt_vdp_beam *b, int x_shift)
+{
+    b->shift = b->extra > 0 ? x_shift : 0;
+}
+
+void mdrt_vdp_beam_set_left_clamp(mdrt_vdp_beam *b, int clamp)
+{
+    b->left_clamp = b->extra > 0 && clamp != 0;
 }
 
 void mdrt_vdp_beam_line(mdrt_vdp_beam *b)

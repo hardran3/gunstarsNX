@@ -96,6 +96,13 @@ typedef struct mdrt_sdl_options {
     /* Switch widescreen: nonzero while the picture should be wide (gameplay), asked on the game
      * thread between frames with whether video.widescreen is on; NULL: always when on */
     int (*wide_gameplay)(int enabled, void *user);
+    /* Switch widescreen: how many pixels the original picture moves right inside the wide
+     * picture (0 for the centred 400, up to 40: the left side band grows); asked between frames
+     * after wide_gameplay, while the picture is wide; NULL: 0 */
+    int (*wide_shift)(void *user);
+    /* Switch widescreen: nonzero repeats plane B's active left edge in the left side band
+     * (asked between frames after wide_shift, while the picture is wide); NULL: 0 */
+    int (*wide_left_clamp)(void *user);
     const char *sram_path;      /* the save RAM's file (NULL: not kept) */
     const char *app;            /* the name screenshots begin with (NULL: "screenshot") */
     const char *settings_path;  /* the settings file (NULL: settings.ini in the working directory) */

@@ -383,6 +383,16 @@ static int native_wide_gameplay(int enabled, void *user)
     game_wide = enabled && gameplay && !native_net_on();
     return gameplay;
 }
+static int native_wide_shift(void *user)
+{
+    (void)user;
+    return WideSceneShift();
+}
+static int native_wide_left_clamp(void *user)
+{
+    (void)user;
+    return WideLeftBandClamp();
+}
 #endif
 
 /* an option that changes the simulation, into netplay's identity */
@@ -495,6 +505,8 @@ int main(int argc, char **argv)
                                .rom_check = rom_ok, .rom_use = rom_use };
 #ifdef __SWITCH__
         o.wide_gameplay = native_wide_gameplay;
+        o.wide_shift = native_wide_shift;
+        o.wide_left_clamp = native_wide_left_clamp;
 #endif
         o.net_identity = native_net_identity(GUNSTAR_VERSION, setup);   /* (the menu's Online page) */
         o.net_reset = 1;                                  /* (the host's Reset in a session: the console for everyone) */

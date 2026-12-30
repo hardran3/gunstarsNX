@@ -634,7 +634,10 @@ void PlayerLimitsX(uint16_t obj)
     if (!bit8(obj + P_LIMITS, 1)) return;
     int16_t x = (int16_t)rd16(obj + O_X);
     int16_t left = (int16_t)rd16(v_limitLeft), right = (int16_t)rd16(v_limitRight);
-    if (game_wide) { left -= GAME_WIDE_PAD; right += GAME_WIDE_PAD; }
+    if (game_wide) {
+        left -= GAME_WIDE_PAD;
+        right += (int16_t)(GAME_WIDE_PAD - WideSceneShift());
+    }
     if (x <= left) {
         wr16(obj + P_WALL, 0x14);
         wr16(obj + O_X, (uint16_t)left);

@@ -101,6 +101,15 @@ int mdrt_set_fm(mdrt *m, const char *core, int model);
  * keeps its width. Returns 0, or -1 for a value out of range or out of memory. */
 int mdrt_set_wide(mdrt *m, int extra_columns);
 int mdrt_wide(const mdrt *m);
+/* Wide pictures only: move the original 320-pixel picture x_shift pixels right inside the wide
+ * picture (0 to extra_columns * 4: the left side band grows, the right one shrinks). The VDP,
+ * state, saves, traces and netplay do not change; the picture only. Call between frames. */
+int mdrt_set_wide_shift(mdrt *m, int x_shift);
+int mdrt_wide_shift(const mdrt *m);
+/* Wide pictures only: repeat plane B's active left edge in the left side band. Render only;
+ * the VDP, state, saves, traces and netplay do not change. Call between frames. */
+int mdrt_set_wide_left_clamp(mdrt *m, int clamp);
+int mdrt_wide_left_clamp(const mdrt *m);
 
 /* the master clock in Hz, the frame's length in master clocks (896040 NTSC, 1070460 PAL) and
  * frames completed */

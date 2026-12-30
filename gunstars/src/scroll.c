@@ -30,6 +30,11 @@ static uint16_t by(void) { return rd16(v_planes + 0xC); }
 static uint16_t a_fill_x(void)
 {
     if (game_wide && rd16(v_stage4) == 0x14) return rd16(v_camX);
+    /* Wide gameplay: the battleship's deck sections put plane A $40 behind the camera. Its
+     * 64-tile fill window then ends at the original 4:3 right edge, so the wide right columns
+     * show old buffer data. Move the window $28 right to cover them too. */
+    if (game_wide && rd16(v_stage4) == 0x08 && (uint16_t)(rd16(v_camX) - ax()) == 0x40)
+        return (uint16_t)(ax() + GAME_WIDE_PAD);
     return ax();
 }
 
@@ -303,6 +308,41 @@ static uint16_t tiles_of(uint16_t blocks, uint16_t chunks, uint16_t c)
     return (uint16_t)(chunks + (rd8((uint16_t)(blocks + c)) << 5));
 }
 
+/* Wide gameplay: the battleship's shifted vertical view has a 10-tile-wide left band. Fill it
+ * from the map layout wherever the layout has a tile. The empty cells repeat the scene's own left
+ * columns: the opening deck's 8-column sign and wall panel repeats as complete motifs; the
+ * vertical ship/tower view's wall repeats every 4 columns. 1 when the map changed. */
+static int stage2_wide_left(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x08 || WideSceneShift() == 0) return 0;
+    uint16_t t = (uint16_t)((rd16(v_camX) >> 3) & 0x3F);
+    uint16_t period = rd16(v_cameraStep) <= 0x0C ? 8 : 4;
+    uint16_t x0 = (uint16_t)(a_fill_x() - 0x80), y0 = (uint16_t)(ay() - 0x80);
+    uint16_t c0 = (uint16_t)(x0 >> 5), r0 = (uint16_t)(y0 >> 5);
+    int changed = 0;
+    for (uint16_t r = 0; r < 64; r++) {
+        uint16_t row = (uint16_t)(MAP_A + (uint16_t)(r << 7));
+        uint16_t ry = (uint16_t)(r0 + ((((r >> 2) - (r0 & 0xF)) & 0xF)));
+        uint16_t y = (uint16_t)((ry << 5) + ((r & 3) << 3));
+        for (uint16_t k = 0; k < 10; k++) {
+            uint16_t dst = (uint16_t)((t - 10 + k) & 0x3F);
+            uint16_t cx = (uint16_t)(c0 + ((((dst >> 2) - (c0 & 0xF)) & 0xF)));
+            uint16_t x = (uint16_t)((cx << 5) + ((dst & 3) << 3));
+            uint16_t b = block_at(x, y);
+            uint16_t c = chunk_at(LAYOUT_A, x, y, b);
+            uint16_t src = tiles_of(BLOCKS_A, CHUNKS_A, c);
+            uint16_t tile = rd16((uint16_t)(src + (((y >> 3) & 3) << 3) + (((x >> 3) & 3) << 1)));
+            if (!tile) {
+                uint16_t s = (uint16_t)((t + ((dst - t) & (period - 1))) & 0x3F);
+                tile = rd16((uint16_t)(row + (uint16_t)(s * 2)));
+            }
+            uint16_t at = (uint16_t)(row + (uint16_t)(dst * 2));
+            if (rd16(at) != tile) { wr16(at, tile); changed = 1; }
+        }
+    }
+    return changed;
+}
+
 /* $009C02 / $009CA6: a row of chunk halves (two tile rows) across plane A from x, n of them */
 static void row_a(uint16_t x, uint16_t y, uint16_t n)
 {
@@ -408,6 +448,7 @@ void ScrollRowA(void)
     row_a((uint16_t)(a_fill_x() - 0x60), (uint16_t)(ay() + (a_up() ? -0x80 : 0x160)), 16);
     ruins_wide_steps(MAP_A, 64);
     mine_wide_walls();
+    stage2_wide_left();
 }
 
 /* $009790. The battleship's: 11 from $40 right. */
@@ -420,6 +461,7 @@ void ScrollColumnA(void)
     column_a(x, (uint16_t)(ay() - 0x80));
     ruins_wide_steps(MAP_A, 64);
     mine_wide_walls();
+    stage2_wide_left();
     if (!game_wide || a_left()) return;
     if (rd16(v_stage4) != 0x00 || rd16(v_checkpoint) != 4) return;
     /* The ruins' map ends at x $2000. The extra wide columns past its right edge repeat the
@@ -601,9 +643,9 @@ void ColumnGather2(uint16_t col, uint16_t y, uint16_t *even, uint16_t *odd)
 
 /* $00984C (from $00A3B8): plane A's new column to VRAM, through the column buffer (one, or with
  * bit 4 of v_planeFlagsA two) */
-static void dma_column_a(void)
+static void dma_column_a_x(uint16_t x)
 {
-    uint16_t x = (uint16_t)(a_fill_x() + (a_left() ? -0x60 : 0x180)), y = (uint16_t)(ay() - 0x80);
+    uint16_t y = (uint16_t)(ay() - 0x80);
     uint16_t q = rd16(v_dmaQueue), buf = rd16(v_columnBuffer);
     if (!bit8(v_planeFlagsA, 4)) {
         uint16_t col = (uint16_t)((x >> 2) & 0x7E);
@@ -627,6 +669,28 @@ static void dma_column_a(void)
     }
     wr16(v_dmaQueue, q);
     wr16(v_columnBuffer, buf);
+}
+static void dma_column_a(void)
+{
+    dma_column_a_x((uint16_t)(a_fill_x() + (a_left() ? -0x60 : 0x180)));
+}
+
+/* Wide gameplay: the battleship's deck changes its chunk data when the mini boss arrives. The
+ * original map only kept the 4:3 right edge current; the extra wide right columns can keep old
+ * tiles (with no floor collision) after the change. Refresh the right band from the map. */
+void Stage2WideDeckRefresh(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x08) return;
+    if ((uint16_t)(rd16(v_camX) - ax()) != 0x40) return;
+    uint16_t y = (uint16_t)(ay() - 0x80);
+    uint16_t end = (uint16_t)(a_fill_x() + 0x180);
+    for (uint16_t x = (uint16_t)(ax() + 0x180); ; x = (uint16_t)(x + 0x10)) {
+        uint16_t a = (uint16_t)(x & ~0x0F);
+        column_a(x, y);
+        dma_column_a_x(a);
+        dma_column_a_x((uint16_t)(a + 8));
+        if ((uint16_t)(end - x) < 0x10) break;
+    }
 }
 
 /* $00A2AA (from $00988C): plane B's new column */
@@ -772,6 +836,7 @@ void PlaneAFill(void)
     wide_left_repeat(MAP_A, 64);
     ruins_wide_steps(MAP_A, 64);
     mine_wide_walls();
+    stage2_wide_left();
 }
 
 /* $009AD0. Plane B's buffer, 8 rows of 16 chunks. */
@@ -892,6 +957,21 @@ void Stage0WideSync(void)
 void Stage1WideSync(void)
 {
     if (mine_wide_walls()) PlaneADma();
+}
+
+/* Wide gameplay: keep the battleship's shifted vertical view in sync, and redraw plane A when
+ * the shift starts or ends (so the wide-left tower columns are filled or restored). */
+void Stage2WideSync(void)
+{
+    static int shifted;
+    if (!game_wide || rd16(v_stage4) != 0x08) { shifted = 0; return; }
+    int now = WideSceneShift() != 0;
+    if (now == shifted) {
+        if (now && stage2_wide_left()) PlaneADma();
+        return;
+    }
+    shifted = now;
+    PlaneARedraw();
 }
 
 /* $00A692. Plane A drawn again where it is now: its buffer, the row and column due, all to VRAM. */

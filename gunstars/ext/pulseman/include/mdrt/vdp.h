@@ -111,6 +111,10 @@ void mdrt_vdp_render(const mdrt_vdp *v, uint16_t *out, int pitch);
 void mdrt_vdp_render_lines(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to);
 void mdrt_vdp_render_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns);
 void mdrt_vdp_render_lines_wide(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to, int extra_columns);
+/* the same, with the original picture moved x_shift pixels right inside the wide picture (0 to
+ * extra_columns * 4: the left side band grows, the right one shrinks) */
+void mdrt_vdp_render_wide_shift(const mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns, int x_shift);
+void mdrt_vdp_render_lines_wide_shift(const mdrt_vdp *v, uint16_t *out, int pitch, int from, int to, int extra_columns, int x_shift);
 
 /* A frame drawn a line at a time as the beam passes each line's start (mdrt_vdp_line_start), the
  * way the oracle draws: the owner (the composition's clock, a trace's replay) sets `now` (master
@@ -130,6 +134,8 @@ typedef struct mdrt_vdp_beam {
     uint8_t widx[MDRT_VDP_MAX_WIDTH]; /* the same at the wide picture's width when extra > 0 */
     int quiet;                  /* the lines counted, not drawn (a frame played again: mdrt_set_quiet) */
     int extra;                  /* H40 extra columns each side (0: the active width) */
+    int shift;                  /* the original picture moved right inside the wide picture (pixels) */
+    int left_clamp;             /* when wide: clear plane B in the left band where its active left edge is empty */
     uint16_t *narrow;           /* when wide: the active-width picture copied each line, or NULL */
     int narrow_pitch;
 } mdrt_vdp_beam;
@@ -138,6 +144,10 @@ void mdrt_vdp_beam_start(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch
 void mdrt_vdp_beam_start_wide(mdrt_vdp_beam *b, mdrt_vdp *v, uint16_t *out, int pitch, int extra_columns);
 /* when wide: copy each drawn line's centred active-width picture into out (pitch pixels) as well */
 void mdrt_vdp_beam_set_narrow(mdrt_vdp_beam *b, uint16_t *out, int pitch);
+/* move the original picture x_shift pixels right inside the wide picture (0 to extra * 4) */
+void mdrt_vdp_beam_set_shift(mdrt_vdp_beam *b, int x_shift);
+/* when wide: 1 clears plane B in the left side band where its active left edge is empty; 0 draws it as is */
+void mdrt_vdp_beam_set_left_clamp(mdrt_vdp_beam *b, int clamp);
 void mdrt_vdp_beam_line(mdrt_vdp_beam *b);              /* draw the next line */
 void mdrt_vdp_beam_to(mdrt_vdp_beam *b, uint32_t t);    /* now = t, the lines started by then drawn */
 /* the frame's timing, from the start of the vertical blank (the active height's line, where the

@@ -1650,11 +1650,29 @@ void BackSpeed(uint32_t x, uint32_t y)
 #define BANDS 0xA9E0             /* four longs: the sky's bands' x */
 #define INPUT_C 0x0C             /* PlayerInputC */
 
+/* Wide gameplay: the battleship's vertical ship view (the climb and the fight at the top) moves
+ * its whole picture $28 right so the ship's right edge meets the wide right edge. */
+int WideSceneShift(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x08) return 0;
+    if (rd16(v_cameraStep) > 0x20) return 0;
+    return GAME_WIDE_PAD;
+}
+
+/* Wide gameplay: the battleship's deck boss fights show the background's real left
+ * continuation in the wide left band. Clearing it there cut moving holes in the picture, so
+ * the left band is left unclamped. */
+int WideLeftBandClamp(void)
+{
+    return 0;
+}
+
 /* $0058F4 */
 void Stage2Frame(void)
 {
     Stage2Camera();
     call68k(step_routine(STAGE2_BACK, rd16(v_backStep)));
+    Stage2WideSync();
 }
 
 /* $0058FC */
@@ -2136,6 +2154,7 @@ void Stage2Cam28(void)
 /* $005CAC */
 void Stage2Cam2C(void)
 {
+    Stage2WideDeckRefresh();
     if ((rd8(v_cameraHold) & 0x80) || rd16(v_jobKind)) return;
     next_step();
     Stage2Cam30();

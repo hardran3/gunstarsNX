@@ -18,9 +18,13 @@
  * runtime setting, not part of the console or a save state. */
 #define GAME_WIDE_PAD 0x28
 extern int game_wide;
+/* Wide gameplay: the pixels the original picture moves right for the current section (0, or
+ * $28 in the battleship's vertical ship view). A presentation-only shift. */
+int WideSceneShift(void);
+int WideLeftBandClamp(void);
 /* The visible x edges (in object coordinates) for the current screen: $80 and $1C0 at 320 px. */
-static inline uint16_t wide_left(void) { return (uint16_t)(0x80 - (game_wide ? GAME_WIDE_PAD : 0)); }
-static inline uint16_t wide_right(void) { return (uint16_t)(0x1C0 + (game_wide ? GAME_WIDE_PAD : 0)); }
+static inline uint16_t wide_left(void) { return (uint16_t)(0x80 - (game_wide ? GAME_WIDE_PAD : 0) - (game_wide ? WideSceneShift() : 0)); }
+static inline uint16_t wide_right(void) { return (uint16_t)(0x1C0 + (game_wide ? GAME_WIDE_PAD : 0) - (game_wide ? WideSceneShift() : 0)); }
 /* The same edges moved in by `margin` pixels (for checks like x $90 / $1B0 at 320 px). */
 static inline uint16_t wide_left_in(int margin) { return (uint16_t)(wide_left() + margin); }
 static inline uint16_t wide_right_in(int margin) { return (uint16_t)(wide_right() - margin); }
@@ -802,6 +806,8 @@ void BaseWideSync(void);                                             /* (Switch 
 void WideLeftSync(void);                                             /* (Switch wide mode) */
 void Stage0WideSync(void);                                           /* (Switch wide mode) */
 void Stage1WideSync(void);                                           /* (Switch wide mode) */
+void Stage2WideSync(void);                                           /* (Switch wide mode) */
+void Stage2WideDeckRefresh(void);                                    /* (Switch wide mode) */
 void Stage6WideSync(void);                                           /* (Switch wide mode) */
 void ScrollPlaneAColumns(void);                                      /* $00A3B8 */
 void ScrollPlaneB(void);                                             /* $00A3F6 */
