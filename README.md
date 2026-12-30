@@ -17,6 +17,7 @@ It runs on a Switch under Atmosphère (homebrew menu or title override). Seen on
 - On-screen messages, FPS counter (averaged over 2 s), SaltyNX FPS block for Status Monitor Overlay, ReverseNX-RT handheld/docked mode support, software keyboard, `sdmc:/` ROM browser.
 - Controls page on the Switch: game buttons and system buttons (menu, rewind, fast-forward) mapped to controller buttons.
 - Online play with a PC running upstream gunstars 0.2.2 (the Switch reports the upstream build id for netplay).
+- Widescreen (beta): a 400x224 gameplay picture with 40 px extra on each side. Turn it on in the Video menu ("Widescreen"), or set `video.widescreen = 16:9` in `settings.ini`. It is off by default, and it is ignored in netplay. The wide side bands are new and may have visual bugs in some rooms.
 
 Not tested yet: netplay between two Switches, software keyboard on hardware, real dock/undock, sleep/wake, long audio runs, PAL games with the 60 Hz lock.
 
@@ -81,6 +82,7 @@ The script builds the pulseman core, the SDL2 platform, the game and the native 
 - Official APM handheld GPU profile request (460.8 MHz, fallback 384 MHz) while MMPX or xBR is active; the startup profile returns when it is not.
 - Switch Controls page for game buttons and system buttons (menu, rewind, fast-forward).
 - `sdmc:/switch/gunstarsNX` app folder and `gunstars.log`.
+- Widescreen (beta): 400x224 gameplay picture with 40 px side bands; off by default. Some rooms may still have visual bugs.
 - Netplay socket init, IPv4 `sin_len`, and the upstream build id in the netplay identity so it joins PC games on upstream 0.2.2. The startup log shows the Switch build id.
 - `make switch` target and `tools/build_switch.sh`; NRO icon.
 
