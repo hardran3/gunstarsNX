@@ -5696,8 +5696,9 @@ static void scale_part(uint16_t list, uint16_t from, uint16_t bytes, uint16_t vr
 }
 
 /* $0207D4. The picture's tiles copied by its size: from $19 one block of $200, from $11 three
- * rows of $60, from 9 two of $40, else one of $20. */
-void ScaleCopy(uint16_t list, uint16_t vram)
+ * rows of $60, from 9 two of $40, else one of $20. Returns the VRAM address after the tiles
+ * (the 68k leaves it in a4). */
+uint16_t ScaleCopy(uint16_t list, uint16_t vram)
 {
     uint16_t n;
     if (!below(0x8040, 0x19)) n = 0x200;
@@ -5711,11 +5712,12 @@ void ScaleCopy(uint16_t list, uint16_t vram)
     wr16(list + 8, 0xFFFF);
     vram = (uint16_t)(vram + n);
     ScaleRun(list);
-    if (n == 0x200 || n == 0x20) return;
+    if (n == 0x200 || n == 0x20) return vram;
     scale_part(list, 0x9880, n, vram);
     vram = (uint16_t)(vram + n);
-    if (n == 0x40) return;
+    if (n == 0x40) return vram;
     scale_part(list, 0x9900, n, vram);
+    return (uint16_t)(vram + n);
 }
 
 /* $0206D4. The picture at a1 shrunk to the size at $8040 and copied to the VRAM at a4 (the

@@ -2973,7 +2973,7 @@ void SpawnFromList(uint32_t list, uint16_t count);                   /* $051808 
 void ScaleClear(void);                                               /* $0208D6 */
 void ScaleRow(uint32_t step, uint32_t across, uint16_t src, uint32_t *d2, uint16_t *a5); /* $02070A d0, d1, a1.w -> d2, a5.w, a6=reg_a6 */
 void ScaleRun(uint16_t list);                                        /* $0208C6 a0.w */
-void ScaleCopy(uint16_t list, uint16_t vram);                        /* $0207D4 a0.w, a4.w */
+uint16_t ScaleCopy(uint16_t list, uint16_t vram);                    /* $0207D4 a0.w, a4.w -> a4.w */
 void ScaleTiles(uint16_t list, uint16_t src, uint16_t vram);         /* $0206D4 a0.w, a1.w, a4.w -> a6=reg_a6 */
 void Stage6Allies(uint16_t count);                                   /* $050012 d7.w */
 void Stage6AllyA800(uint16_t d0);                                    /* $050182 d0.w */

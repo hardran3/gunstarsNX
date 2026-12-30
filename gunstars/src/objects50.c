@@ -5495,7 +5495,7 @@ void ScaleShrink(uint16_t list, uint16_t src, uint16_t vram)
         ScaleClear();
         do ScaleRow(d0, d1, src, &d2, &a5);
         while ((int32_t)(d2 - 0x100000) < 0);
-        ScaleCopy(list, vram);
+        vram = ScaleCopy(list, vram);
         wr16(0x8040, (uint16_t)(rd16(0x8040) - rd16(0x8046)));
     } while (rd16(0x8040) && !(rd16(0x8040) & 0x8000));
 }
