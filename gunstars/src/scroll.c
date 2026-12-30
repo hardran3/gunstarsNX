@@ -53,16 +53,126 @@ static int base_sky_edges(void)
     return changed;
 }
 
-/* Wide gameplay: the space boss room's artwork starts at world x $C00, so the wide left columns
- * have no tiles. Repeat its inner left columns into them. */
-static void space_boss_edges(uint16_t map, uint16_t rows)
+/* Wide gameplay: the space boss room's background picture is 52 map columns wide (0..51). The
+ * 4:3 view shows columns 0..39 and the wide right band columns 40..44. The wide left band shows
+ * the wrapped columns 59..63, which need the picture's left continuation. The wall rows (8..15)
+ * repeat every 16 columns, so columns 43..47 continue them. The ceiling, floor and base rows are
+ * a ray picture mirrored about the 4:3 centre with palette 1 colour indices 6 and 8 swapped, so
+ * their continuation is columns 40..44 mirrored and h-flipped with those two colours swapped.
+ * The swapped tiles are copied into free tile slots ($2D6 on). Plane A's bottom bar repeats
+ * every 2 columns, so its inner left columns already continue it. */
+#define SPACE_SWAP_FREE 0x2D6
+#define SPACE_SWAP_MAX  48
+
+static uint16_t space_swap_src[SPACE_SWAP_MAX], space_swap_dst[SPACE_SWAP_MAX];
+static int space_swap_count;
+
+static uint8_t space_swap_colour(uint8_t c)
 {
-    if (!game_wide || rd16(v_stage4) != 0x14 || rd16(v_cameraStep) != 0x3C) return;
-    for (uint16_t r = 0; r < rows; r++) {
-        uint16_t row = (uint16_t)(map + (uint16_t)(r << 7));
-        for (uint16_t c = 0; c < 5; c++)
-            wr16((uint16_t)(row + (uint16_t)(59 + c) * 2), rd16((uint16_t)(row + (uint16_t)(1 + c) * 2)));
+    if (c == 6) return 8;
+    if (c == 8) return 6;
+    return c;
+}
+
+static uint16_t space_swap_word(uint16_t w)
+{
+    uint8_t hi = (uint8_t)(w >> 8), lo = (uint8_t)w;
+    hi = (uint8_t)(space_swap_colour((uint8_t)(hi >> 4)) << 4 | space_swap_colour((uint8_t)(hi & 15)));
+    lo = (uint8_t)(space_swap_colour((uint8_t)(lo >> 4)) << 4 | space_swap_colour((uint8_t)(lo & 15)));
+    return (uint16_t)(hi << 8 | lo);
+}
+
+static uint16_t space_swap_slot(uint16_t tile)
+{
+    for (int i = 0; i < space_swap_count; i++)
+        if (space_swap_src[i] == tile) return space_swap_dst[i];
+    if (space_swap_count >= SPACE_SWAP_MAX || SPACE_SWAP_FREE + space_swap_count >= 0x300)
+        return tile;
+    space_swap_src[space_swap_count] = tile;
+    space_swap_dst[space_swap_count] = (uint16_t)(SPACE_SWAP_FREE + space_swap_count);
+    return space_swap_dst[space_swap_count++];
+}
+
+static int space_boss_left_a(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x14 || rd16(v_cameraStep) != 0x3C) return 0;
+    int changed = 0;
+    for (uint16_t r = 0; r < 64; r++) {
+        uint16_t row = (uint16_t)(MAP_A + (uint16_t)(r << 7));
+        for (uint16_t c = 0; c < 5; c++) {
+            uint16_t at = (uint16_t)(row + (uint16_t)(59 + c) * 2);
+            uint16_t v = rd16((uint16_t)(row + (uint16_t)(1 + c) * 2));
+            if (rd16(at) != v) { wr16(at, v); changed = 1; }
+        }
     }
+    return changed;
+}
+
+static int space_boss_left_b(void)
+{
+    if (!game_wide || rd16(v_stage4) != 0x14 || rd16(v_cameraStep) != 0x3C) return 0;
+    if (rd16(v_jobKind)) return 0;                   /* wait for the room's tiles */
+    for (uint16_t c = 40; c < 48; c++)                /* and for its map columns */
+        if (!rd16((uint16_t)(MAP_B + (uint16_t)(8 << 7) + c * 2))) return 0;
+    space_swap_count = 0;
+    for (uint16_t r = 3; r <= 23; r++) {
+        if (r >= 8 && r <= 15) continue;
+        uint16_t row = (uint16_t)(MAP_B + (uint16_t)(r << 7));
+        for (uint16_t k = 0; k < 5; k++)
+            space_swap_slot((uint16_t)(rd16((uint16_t)(row + (uint16_t)(44 - k) * 2)) & 0x7FF));
+    }
+    int changed = 0;
+    for (uint16_t r = 0; r < 32 && !changed; r++) {
+        uint16_t row = (uint16_t)(MAP_B + (uint16_t)(r << 7));
+        for (uint16_t k = 0; k < 5; k++) {
+            uint16_t want;
+            if (r >= 8 && r <= 15) {
+                want = rd16((uint16_t)(row + (uint16_t)(43 + k) * 2));
+            } else if (r >= 3 && r <= 23) {
+                uint16_t w = rd16((uint16_t)(row + (uint16_t)(44 - k) * 2));
+                want = (uint16_t)(((w & 0xF800u) ^ 0x0800u) | space_swap_slot((uint16_t)(w & 0x7FF)));
+            } else {
+                want = rd16((uint16_t)(row + (uint16_t)(1 + k) * 2));
+            }
+            if (rd16((uint16_t)(row + (uint16_t)(59 + k) * 2)) != want) { changed = 1; break; }
+        }
+    }
+    if (!changed) return 0;                            /* already in place */
+    static uint16_t swapped[SPACE_SWAP_MAX][16];
+    for (int i = 0; i < space_swap_count; i++) {
+        uint32_t a = (uint32_t)space_swap_src[i] << 5;
+        vdp_ctrl16(0x8F02);
+        vdp_ctrl((((a & 0x3FFF) | 0) << 16) | (uint16_t)(a >> 14));
+        int any = 0;
+        for (int j = 0; j < 16; j++) {
+            uint16_t w = space_swap_word(vdp_read());
+            swapped[i][j] = w;
+            if (w) any = 1;
+        }
+        if (!any) return 0;                            /* the tile is not in VRAM yet */
+    }
+    for (int i = 0; i < space_swap_count; i++) {
+        uint32_t a = (uint32_t)space_swap_dst[i] << 5;
+        vdp_ctrl16(0x8F02);
+        vdp_ctrl((((a & 0x3FFF) | 0x4000) << 16) | (uint16_t)((a << 2) >> 16));
+        for (int j = 0; j < 16; j++) vdp_data(swapped[i][j]);
+    }
+    for (uint16_t r = 0; r < 32; r++) {
+        uint16_t row = (uint16_t)(MAP_B + (uint16_t)(r << 7));
+        for (uint16_t k = 0; k < 5; k++) {
+            uint16_t want;
+            if (r >= 8 && r <= 15) {
+                want = rd16((uint16_t)(row + (uint16_t)(43 + k) * 2));
+            } else if (r >= 3 && r <= 23) {
+                uint16_t w = rd16((uint16_t)(row + (uint16_t)(44 - k) * 2));
+                want = (uint16_t)(((w & 0xF800u) ^ 0x0800u) | space_swap_slot((uint16_t)(w & 0x7FF)));
+            } else {
+                want = rd16((uint16_t)(row + (uint16_t)(1 + k) * 2));
+            }
+            wr16((uint16_t)(row + (uint16_t)(59 + k) * 2), want);
+        }
+    }
+    return 1;
 }
 /* Wide gameplay: the ruins' pyramid steps end at the original 4:3 right edge before the
  * checkpoint top. Continue the stair wall into the wide right columns, keeping the existing top
@@ -658,7 +768,7 @@ static int wide_left_repeat(uint16_t map, uint16_t rows)
 void PlaneAFill(void)
 {
     fill(LAYOUT_A, BLOCKS_A, CHUNKS_A, MAP_A, (uint16_t)(a_fill_x() - 0x80), (uint16_t)(ay() - 0x80), 16, 0x1E00);
-    space_boss_edges(MAP_A, 64);
+    space_boss_left_a();
     wide_left_repeat(MAP_A, 64);
     ruins_wide_steps(MAP_A, 64);
     mine_wide_walls();
@@ -669,7 +779,7 @@ void PlaneBFill(void)
 {
     fill(LAYOUT_B, BLOCKS_B, CHUNKS_B, MAP_B, (uint16_t)(bx() - 0x80), by(), 8, 0xE00);
     base_sky_edges();
-    space_boss_edges(MAP_B, 32);
+    space_boss_left_b();
     wide_left_repeat(MAP_B, 32);
 }
 
@@ -763,6 +873,8 @@ void WideLeftSync(void)
 {
     int a = wide_left_repeat(MAP_A, 64);
     int b = wide_left_repeat(MAP_B, 32);
+    if (space_boss_left_a()) a = 1;
+    if (space_boss_left_b()) b = 1;
     if (a) PlaneADma();
     if (b) PlaneBDma();
 }
