@@ -522,9 +522,13 @@ void swgl_set_vsync(swgl_renderer *r, int on)
 void swgl_clear(swgl_renderer *r)
 {
     if (!r) return;
-    r->cur_target = NULL;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, r->w > 0 ? r->w : 1, r->h > 0 ? r->h : 1);
+    if (r->cur_target) {                          /* (the bound target, left bound) */
+        glBindFramebuffer(GL_FRAMEBUFFER, r->cur_target->fbo);
+        glViewport(0, 0, r->cur_target->w > 0 ? r->cur_target->w : 1, r->cur_target->h > 0 ? r->cur_target->h : 1);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, r->w > 0 ? r->w : 1, r->h > 0 ? r->h : 1);
+    }
     glDisable(GL_BLEND);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
