@@ -133,12 +133,13 @@ mdrt *mdrt_new(const mdrt_config *c)
     mdrt_sram_init(&m->sram, c->sram_size);
     size_t samples = m->frame / MDRT_FM_SAMPLE_MCLKS + 4;
     m->picture = calloc(320 * 240, sizeof *m->picture);
+    m->wide_picture = calloc((size_t)MDRT_VDP_MAX_WIDTH * 240, sizeof *m->wide_picture);
     m->fm_buf = malloc(2 * samples * sizeof *m->fm_buf);
     m->psg_buf = malloc(samples * sizeof *m->psg_buf);
     m->audio = malloc(2 * ((size_t)m->cfg.audio_rate * m->frame / master_clock(m) + 8) * sizeof *m->audio);
     m->cap = 4096;
     m->ev = malloc(m->cap * sizeof *m->ev);
-    if (!m->fm || !m->picture || !m->fm_buf || !m->psg_buf || !m->audio || !m->ev) { mdrt_free(m); return NULL; }
+    if (!m->fm || !m->picture || !m->wide_picture || !m->fm_buf || !m->psg_buf || !m->audio || !m->ev) { mdrt_free(m); return NULL; }
     start_beam(m);
     for (int i = 0; i < 8; i++) m->fixed_kind[i] = i == 1 || i == 6 || i == 7 ? MDRT_PART_SIMULATION : MDRT_PART_PRESENTATION;
     return m;
@@ -189,10 +190,7 @@ mdrt_fm *mdrt_get_fm(mdrt *m) { return m->fm; }
 int mdrt_set_wide(mdrt *m, int extra_columns)
 {
     if (extra_columns < 0 || extra_columns > MDRT_VDP_MAX_EXTRA) return -1;
-    if (extra_columns && !m->wide_picture) {
-        m->wide_picture = calloc((size_t)MDRT_VDP_MAX_WIDTH * 240, sizeof *m->wide_picture);
-        if (!m->wide_picture) return -1;
-    }
+    if (extra_columns && !m->wide_picture) return -1;
     if (m->wide != extra_columns) {
         m->wide = extra_columns;
         m->wide_shift = 0;

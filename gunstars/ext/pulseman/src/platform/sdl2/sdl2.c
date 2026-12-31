@@ -250,11 +250,74 @@ struct custom {
     char label[48];
 };
 
+/* Frame timing log (general.frame_log): kept in RAM and written to frame_log.txt when the menu
+ * opens and on exit. Times are microseconds. */
+enum { PERF_SECS = 600, PERF_EVENTS = 2048, PERF_WBINS = 11, PERF_GBINS = 8 };
+#define PERF_UNSET 0xFFFFFFFFu
+typedef struct {
+    uint32_t sec;
+    uint32_t frames, draws;
+    uint16_t pic_w, pic_h;
+    uint64_t emu_sum, work_sum, copy_sum, dispwait_sum, pace_sum, interval_sum, tail_sum;
+    uint64_t prep_sum, swap_sum, draw_sum, gap_sum;
+    uint32_t emu_max, work_max, copy_max, dispwait_max, pace_max, interval_max, tail_max, late_max;
+    uint32_t prep_max, swap_max, draw_max, gap_max;
+    uint32_t over_work, gap_185, gap_25, gap_333;
+    uint32_t work_hist[PERF_WBINS], gap_hist[PERF_GBINS];
+    char ctx[48];
+} perf_sec;
+typedef struct {
+    uint64_t frames, draws, events;
+    uint64_t emu_sum, work_sum, copy_sum, dispwait_sum, pace_sum, interval_sum, tail_sum;
+    uint64_t prep_sum, swap_sum, draw_sum, gap_sum;
+    uint32_t emu_max, work_max, copy_max, dispwait_max, pace_max, interval_max, tail_max, late_max;
+    uint32_t prep_max, swap_max, draw_max, gap_max;
+    uint32_t over_work, gap_185, gap_25, gap_333;
+    uint32_t work_hist[PERF_WBINS], gap_hist[PERF_GBINS];
+} perf_totals;
+typedef struct {
+    uint64_t t_ms;
+    uint32_t sec, frame;
+    char kind;                  /* 'G' game frame, 'W' window draw */
+    uint16_t pic_w, pic_h;
+    uint32_t emu_us, work_us, copy_us, dispwait_us, pace_us, late_us, interval_us, tail_us;
+    uint32_t gap_us, prep_us, swap_us, draw_us;
+    char ctx[48];
+} perf_event;
+typedef struct perf_log {
+    SDL_mutex *lock;
+    uint64_t freq, t0;
+    perf_sec secs[PERF_SECS];
+    uint8_t used[PERF_SECS];
+    perf_totals tot;
+    perf_event events[PERF_EVENTS];
+    uint32_t ev_head, ev_count;
+    perf_sec game_acc, win_acc;     /* game thread's and window thread's current seconds */
+    char last_ctx[48];
+    /* game thread's timing state */
+    uint64_t prev_game_ret, game_frame_no;
+    int have_game_prev;
+    uint64_t cur_present_start, cur_present_end;
+    uint32_t cur_copy_us, cur_dispwait_us, cur_present_total_us;
+    int cur_present_valid;
+    /* window thread's timing state */
+    uint64_t prev_win_start;
+    int have_win_prev;
+    uint16_t last_pic_w, last_pic_h, last_out_w, last_out_h;
+} perf_log;
+
+/* a cached texture for one size: both picture widths keep their own, so a width change
+ * during play does not make GL resources again */
+#define TEX_CACHE_SLOTS 4
+typedef struct tex_cache_entry { sdl_tex *tex; int w, h; } tex_cache_entry;
+typedef struct tube_cache_entry { sdl_tex *tex; int w, h, cols, lines, scan, mask; } tube_cache_entry;
+
 typedef struct sdl {
     SDL_Window *win;
     sdl_ren *ren;
-    sdl_tex *tex, *pre;         /* the picture; sharp scaling's enlarged copy */
-    int pre_w, pre_h, targets;
+    sdl_tex *tex;               /* the picture */
+    tex_cache_entry pre_cache[TEX_CACHE_SLOTS];   /* sharp scaling's enlarged copies */
+    int targets;
     SDL_AudioDeviceID dev;
     uint32_t rate;
     int queue_frames;           /* sound queued before the next frame goes (the latency) */
@@ -334,13 +397,12 @@ typedef struct sdl {
     int upscale;                /* MDRT_UPSCALE_: the game's frames through it, before the scaling */
     int colours, blend, scanlines, mask;   /* colours_*; MDRT_BLEND_, _SCANLINES_, _MASK_ */
     uint32_t *frame, *blended, *big, *big_scratch;   /* the frame taken from the game thread; it blended; upscaled; mmpx4x's halfway */
-    sdl_tex *tube;              /* the scanlines and mask over the picture, for: */
-    int tube_w, tube_h, tube_cols, tube_lines, tube_scan, tube_mask;
+    tube_cache_entry tube_cache[TEX_CACHE_SLOTS]; /* the scanlines and mask over the picture */
     sdl_tex *big_tex;           /* the upscaled frame, big_f times the picture's texture */
     int big_f;
 #ifdef __SWITCH__
     sdl_tex *gpu_tex, *gpu_mid; /* GPU upscaler output; MMPX 4x's halfway */
-    int gpu_w, gpu_h, gpu_mid_w, gpu_mid_h;
+    tex_cache_entry gpu_cache[TEX_CACHE_SLOTS], gpu_mid_cache[TEX_CACHE_SLOTS];
 #endif
     const char *upscale_label[MDRT_UPSCALE_COUNT];
     /* captures (mdrt/capture.h): the replay kept and a recording, the game thread's frames into
@@ -366,6 +428,10 @@ typedef struct sdl {
     /* frames a second at the picture's top right (Options): the frames the game made (present's
      * count), and the window's thread's reckoning of them */
     int show_fps;
+    int frame_log;              /* general.frame_log: write frame timing on menu and exit */
+    int perf_pending;           /* flush frame_log.txt when the game is parked */
+    SDL_atomic_t perf_parked;   /* the game thread is waiting in the menu or paused */
+    perf_log *plog;
     SDL_atomic_t frames_made;
     uint32_t fps_since;
     int fps_frames, fps_tenths;
@@ -401,6 +467,9 @@ typedef struct sdl {
     int widescreen;                        /* (the window's thread's) video.widescreen: 1 is on */
     SDL_atomic_t wide_want;                /* (the window's thread's) extra columns for the game thread */
     SDL_atomic_t present_seq, present_done; /* (a frame handed to the window's thread; it showed it) */
+    SDL_mutex *present_lock;
+    SDL_cond *present_cond;
+    int warm;                              /* the picture-cache textures for both widths are to be made */
     uint64_t frame_start;                  /* (the game thread) when the last frame began (performance counts) */
     int16_t *sw_resampled;                 /* the frame's sound squeezed for 60 Hz, for the ring */
     size_t sw_resampled_cap;
@@ -409,6 +478,430 @@ typedef struct sdl {
     int sw_res_on;
 #endif
 } sdl;
+
+/* ---- frame timing log (general.frame_log) ---------------------------------------------------- */
+
+static uint32_t perf_us(const perf_log *p, uint64_t a, uint64_t b)
+{
+    if (!p || !p->freq || b <= a) return 0;
+    return (uint32_t)(((b - a) * 1000000ull) / p->freq);
+}
+
+static uint64_t perf_elapsed_us(const perf_log *p, uint64_t now)
+{
+    if (!p || !p->freq || now <= p->t0) return 0;
+    return ((now - p->t0) * 1000000ull) / p->freq;
+}
+
+static uint32_t perf_second(const perf_log *p, uint64_t now)
+{
+    return (uint32_t)(perf_elapsed_us(p, now) / 1000000ull);
+}
+
+static void perf_context(sdl *s, char *out, size_t size)
+{
+    if (!out || !size) return;
+    const char *c = s->o->frame_context ? s->o->frame_context(s->user) : NULL;
+    if (!c) c = "";
+    size_t i = 0;
+    for (; c[i] && i + 1 < size; i++) {
+        char ch = c[i];
+        out[i] = (ch == ',' || ch == '\n' || ch == '\r' || ch == '\t') ? ' ' : ch;
+    }
+    out[i] = 0;
+}
+
+static int perf_work_bin(uint32_t us)
+{
+    if (us < 4000) return 0;
+    if (us < 8000) return 1;
+    if (us < 12000) return 2;
+    if (us < 14000) return 3;
+    if (us < 16000) return 4;
+    if (us < 17000) return 5;
+    if (us < 20000) return 6;
+    if (us < 25000) return 7;
+    if (us < 33000) return 8;
+    if (us < 50000) return 9;
+    return 10;
+}
+
+static int perf_gap_bin(uint32_t us)
+{
+    if (us < 15000) return 0;
+    if (us < 17000) return 1;
+    if (us < 18500) return 2;
+    if (us < 20000) return 3;
+    if (us < 25000) return 4;
+    if (us < 33500) return 5;
+    if (us < 50000) return 6;
+    return 7;
+}
+
+static void perf_push_event(perf_log *p, perf_event *ev)
+{
+    uint32_t i = p->ev_head;
+    p->events[i] = *ev;
+    p->ev_head = (i + 1) % PERF_EVENTS;
+    if (p->ev_count < PERF_EVENTS) p->ev_count++;
+    p->tot.events++;
+}
+
+/* merge an accumulator into its second's slot and the lifetime totals; the accumulator is reset */
+static void perf_finalize(sdl *s, perf_sec *a, int is_game)
+{
+    perf_log *p = s->plog;
+    if (!p || !a) return;
+    if (a->sec == PERF_UNSET || (!a->frames && !a->draws)) {
+        memset(a, 0, sizeof *a);
+        a->sec = PERF_UNSET;
+        return;
+    }
+    SDL_LockMutex(p->lock);
+    if (is_game && a->ctx[0]) snprintf(p->last_ctx, sizeof p->last_ctx, "%s", a->ctx);
+    char ctx[48];
+    snprintf(ctx, sizeof ctx, "%s", a->ctx[0] ? a->ctx : (is_game ? "" : p->last_ctx));
+    uint32_t slot = a->sec % PERF_SECS;
+    if (!p->used[slot] || p->secs[slot].sec != a->sec) {
+        memset(&p->secs[slot], 0, sizeof p->secs[slot]);
+        p->secs[slot].sec = a->sec;
+        p->used[slot] = 1;
+    }
+    perf_sec *b = &p->secs[slot];
+    if (ctx[0] && !b->ctx[0]) snprintf(b->ctx, sizeof b->ctx, "%s", ctx);
+    b->frames += a->frames;
+    b->draws += a->draws;
+    if (a->pic_w) { b->pic_w = a->pic_w; b->pic_h = a->pic_h; }
+#define PMERGE(name) do { \
+        b->name##_sum += a->name##_sum; \
+        if (a->name##_max > b->name##_max) b->name##_max = a->name##_max; \
+        p->tot.name##_sum += a->name##_sum; \
+        if (a->name##_max > p->tot.name##_max) p->tot.name##_max = a->name##_max; \
+    } while (0)
+    PMERGE(emu); PMERGE(work); PMERGE(copy); PMERGE(dispwait); PMERGE(pace);
+    PMERGE(interval); PMERGE(tail); PMERGE(prep); PMERGE(swap); PMERGE(draw); PMERGE(gap);
+#undef PMERGE
+#define PMERGE_C(name) do { b->name += a->name; p->tot.name += a->name; } while (0)
+    PMERGE_C(over_work); PMERGE_C(gap_185); PMERGE_C(gap_25); PMERGE_C(gap_333);
+#undef PMERGE_C
+    for (int i = 0; i < PERF_WBINS; i++) { b->work_hist[i] += a->work_hist[i]; p->tot.work_hist[i] += a->work_hist[i]; }
+    for (int i = 0; i < PERF_GBINS; i++) { b->gap_hist[i] += a->gap_hist[i]; p->tot.gap_hist[i] += a->gap_hist[i]; }
+    if (a->late_max > b->late_max) b->late_max = a->late_max;
+    if (a->late_max > p->tot.late_max) p->tot.late_max = a->late_max;
+    p->tot.frames += a->frames;
+    p->tot.draws += a->draws;
+    SDL_UnlockMutex(p->lock);
+    memset(a, 0, sizeof *a);
+    a->sec = PERF_UNSET;
+}
+
+static void perf_prepare_game(sdl *s, uint64_t now)
+{
+    perf_log *p = s->plog;
+    uint32_t sec = perf_second(p, now);
+    if (p->game_acc.sec == sec) return;
+    perf_finalize(s, &p->game_acc, 1);
+    p->game_acc.sec = sec;
+    perf_context(s, p->game_acc.ctx, sizeof p->game_acc.ctx);
+    if (p->game_acc.ctx[0]) {
+        SDL_LockMutex(p->lock);
+        snprintf(p->last_ctx, sizeof p->last_ctx, "%s", p->game_acc.ctx);
+        SDL_UnlockMutex(p->lock);
+    }
+}
+
+/* one game frame finished on the game thread: entry was the frame_wait start, end its return */
+static void perf_record_game_frame(sdl *s, uint64_t entry, uint64_t end, uint32_t budget_us)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    perf_prepare_game(s, end);
+    perf_sec *a = &p->game_acc;
+    a->frames++;
+    uint32_t work = 0, interval = 0, late = 0, emu = 0, tail = 0;
+    if (p->have_game_prev) {
+        work = perf_us(p, p->prev_game_ret, entry);
+        interval = perf_us(p, p->prev_game_ret, end);
+        if (budget_us && work > budget_us) late = work - budget_us;
+        if (p->cur_present_valid) {
+            emu = perf_us(p, p->prev_game_ret, p->cur_present_start);
+            if (entry > p->cur_present_end) tail = perf_us(p, p->cur_present_end, entry);
+        }
+    }
+    uint32_t pace = perf_us(p, entry, end);
+    uint32_t copy = p->cur_present_valid ? p->cur_copy_us : 0;
+    uint32_t dispwait = p->cur_present_valid ? p->cur_dispwait_us : 0;
+    uint32_t ptotal = p->cur_present_valid ? p->cur_present_total_us : 0;
+    (void)ptotal;
+    if (p->have_game_prev) {
+        a->emu_sum += emu; if (emu > a->emu_max) a->emu_max = emu;
+        a->work_sum += work; if (work > a->work_max) a->work_max = work;
+        a->copy_sum += copy; if (copy > a->copy_max) a->copy_max = copy;
+        a->dispwait_sum += dispwait; if (dispwait > a->dispwait_max) a->dispwait_max = dispwait;
+        a->pace_sum += pace; if (pace > a->pace_max) a->pace_max = pace;
+        a->interval_sum += interval; if (interval > a->interval_max) a->interval_max = interval;
+        a->tail_sum += tail; if (tail > a->tail_max) a->tail_max = tail;
+        if (late > a->late_max) a->late_max = late;
+        uint32_t limit = budget_us ? budget_us : 16667u;
+        int miss = work > limit;
+        if (miss) a->over_work++;
+        a->work_hist[perf_work_bin(work)]++;
+        if (miss || interval > 18500u) {
+            perf_event ev;
+            memset(&ev, 0, sizeof ev);
+            ev.kind = 'G';
+            ev.t_ms = perf_elapsed_us(p, end) / 1000ull;
+            ev.sec = a->sec;
+            ev.frame = (uint32_t)p->game_frame_no;
+            ev.emu_us = emu; ev.work_us = work; ev.copy_us = copy; ev.dispwait_us = dispwait;
+            ev.pace_us = pace; ev.late_us = late; ev.interval_us = interval; ev.tail_us = tail;
+            snprintf(ev.ctx, sizeof ev.ctx, "%s", a->ctx);
+            SDL_LockMutex(p->lock);
+            perf_push_event(p, &ev);
+            SDL_UnlockMutex(p->lock);
+        }
+    }
+    p->game_frame_no++;
+    p->prev_game_ret = end;
+    p->have_game_prev = 1;
+    p->cur_present_valid = 0;
+}
+
+/* one fresh game frame drawn on the window thread */
+static void perf_record_window_frame(sdl *s, uint64_t t0, uint64_t prep_end, uint64_t swap_end,
+                                     uint64_t end, int pic_w, int pic_h, int out_w, int out_h)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    uint32_t sec = perf_second(p, end);
+    if (p->win_acc.sec != sec) {
+        perf_finalize(s, &p->win_acc, 0);
+        p->win_acc.sec = sec;
+    }
+    perf_sec *a = &p->win_acc;
+    a->draws++;
+    if (pic_w > 0 && pic_h > 0) {
+        a->pic_w = (uint16_t)pic_w;
+        a->pic_h = (uint16_t)pic_h;
+        p->last_pic_w = (uint16_t)pic_w;
+        p->last_pic_h = (uint16_t)pic_h;
+    }
+    if (out_w > 0 && out_h > 0) {
+        p->last_out_w = (uint16_t)out_w;
+        p->last_out_h = (uint16_t)out_h;
+    }
+    uint32_t prep = perf_us(p, t0, prep_end);
+    uint32_t swap = perf_us(p, prep_end, swap_end);
+    uint32_t draw = perf_us(p, t0, end);
+    uint32_t gap = 0;
+    int have = p->have_win_prev;
+    if (have) gap = perf_us(p, p->prev_win_start, t0);
+    a->prep_sum += prep; if (prep > a->prep_max) a->prep_max = prep;
+    a->swap_sum += swap; if (swap > a->swap_max) a->swap_max = swap;
+    a->draw_sum += draw; if (draw > a->draw_max) a->draw_max = draw;
+    if (have) {
+        a->gap_sum += gap; if (gap > a->gap_max) a->gap_max = gap;
+        if (gap > 18500u) a->gap_185++;
+        if (gap > 25000u) a->gap_25++;
+        if (gap > 33300u) a->gap_333++;
+        a->gap_hist[perf_gap_bin(gap)]++;
+    }
+    if (have && (gap > 18500u || draw > 16667u || swap > 16667u)) {
+        perf_event ev;
+        memset(&ev, 0, sizeof ev);
+        ev.kind = 'W';
+        ev.t_ms = perf_elapsed_us(p, end) / 1000ull;
+        ev.sec = a->sec;
+        ev.pic_w = a->pic_w; ev.pic_h = a->pic_h;
+        ev.gap_us = gap; ev.prep_us = prep; ev.swap_us = swap; ev.draw_us = draw;
+        SDL_LockMutex(p->lock);
+        snprintf(ev.ctx, sizeof ev.ctx, "%s", p->last_ctx);
+        perf_push_event(p, &ev);
+        SDL_UnlockMutex(p->lock);
+    }
+    p->prev_win_start = t0;
+    p->have_win_prev = 1;
+}
+
+/* pause/menu: finish the current second without counting paused time as a frame */
+static void perf_game_pause(sdl *s)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    perf_finalize(s, &p->game_acc, 1);
+    p->have_game_prev = 0;
+    p->prev_game_ret = 0;
+    p->cur_present_valid = 0;
+}
+
+static void perf_window_reset(sdl *s)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    p->have_win_prev = 0;
+    p->prev_win_start = 0;
+}
+
+static void perf_session_reset(sdl *s)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    p->have_game_prev = 0;
+    p->prev_game_ret = 0;
+    p->cur_present_valid = 0;
+    p->have_win_prev = 0;
+    p->prev_win_start = 0;
+    p->last_ctx[0] = 0;
+}
+
+static void perf_init(sdl *s)
+{
+    if (!s->frame_log) return;
+    perf_log *p = calloc(1, sizeof *p);
+    if (!p) { fprintf(stderr, "frame log: out of memory\n"); s->frame_log = 0; return; }
+    p->lock = SDL_CreateMutex();
+    if (!p->lock) { fprintf(stderr, "frame log: no mutex\n"); free(p); s->frame_log = 0; return; }
+    p->freq = SDL_GetPerformanceFrequency();
+    if (!p->freq) p->freq = 1;
+    p->t0 = SDL_GetPerformanceCounter();
+    p->game_acc.sec = PERF_UNSET;
+    p->win_acc.sec = PERF_UNSET;
+    s->plog = p;
+    fprintf(stderr, "frame log: on (frame_log.txt)\n");
+}
+
+static double perf_avg_ms(uint64_t sum, uint64_t n) { return n ? (double)sum / 1000.0 / (double)n : 0.0; }
+static double perf_ms(uint32_t us) { return (double)us / 1000.0; }
+
+static void perf_write(sdl *s, const char *reason)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    FILE *f = fopen("frame_log.txt", "wb");
+    if (!f) { fprintf(stderr, "frame log: cannot write frame_log.txt\n"); return; }
+    SDL_LockMutex(p->lock);
+    uint64_t runtime_us = perf_elapsed_us(p, SDL_GetPerformanceCounter());
+    fprintf(f, "GunstarsNX frame timing log\n");
+    fprintf(f, "reason=%s runtime_s=%.3f\n", reason, (double)runtime_us / 1000000.0);
+    fprintf(f, "times are milliseconds on the CPU side; swap does not include the GPU finishing\n");
+    fprintf(f, "work=game frame work (emulation+present+audio); emu=before present; copy=pixel copy; "
+               "dispwait=game waiting for window draw/swap; pace=frame_wait; interval=frame start gap; "
+               "tail=after present; prep=window before swap; swap=ren_present call; draw=window total\n");
+    fprintf(f, "over_work=work over frame budget; gap=gap between fresh game pictures >18.5/25/33.3 ms counts\n");
+    fprintf(f, "config: video.widescreen=%s video.vsync=%s video.upscaler=%s video.scale=%s video.aspect=%s "
+               "video.colours=%s video.blend=%s video.scanlines=%s video.mask=%s\n",
+#ifdef __SWITCH__
+            widescreen_name[s->widescreen],
+#else
+            "n/a",
+#endif
+            off_on[s->vsync], s->upscale_label[s->upscale] ? s->upscale_label[s->upscale] : "?",
+            scale_name[s->scale], aspect_name[s->aspect], colours_name[s->colours], blend_name[s->blend],
+            scanlines_name[s->scanlines], mask_name[s->mask]);
+    fprintf(f, "config: audio.latency=%d audio.fm_core=%s audio.fm_chip=%s capture=%d replay=%d\n", s->queue_frames,
+            mdrt_settings_get(s->set, "audio.fm_core") ? mdrt_settings_get(s->set, "audio.fm_core") : "?",
+            mdrt_settings_get(s->set, "audio.fm_chip") ? mdrt_settings_get(s->set, "audio.fm_chip") : "?",
+            SDL_AtomicGet(&s->capturing), s->replay);
+    int win_w = 0, win_h = 0;
+    if (s->win) SDL_GetWindowSize(s->win, &win_w, &win_h);
+    fprintf(f, "display: window=%dx%d picture=%ux%u output=%ux%u last_context=%s\n", win_w, win_h,
+            p->last_pic_w, p->last_pic_h, p->last_out_w, p->last_out_h, p->last_ctx);
+    perf_totals *t = &p->tot;
+    fprintf(f, "lifetime: frames=%llu draws=%llu events=%llu seconds=%d\n",
+            (unsigned long long)t->frames, (unsigned long long)t->draws, (unsigned long long)t->events, PERF_SECS);
+    fprintf(f, "lifetime_game: emu_avg=%.3f emu_max=%.3f work_avg=%.3f work_max=%.3f copy_avg=%.3f copy_max=%.3f "
+               "dispwait_avg=%.3f dispwait_max=%.3f pace_avg=%.3f pace_max=%.3f late_max=%.3f "
+               "interval_avg=%.3f interval_max=%.3f tail_avg=%.3f tail_max=%.3f over_work=%u\n",
+            perf_avg_ms(t->emu_sum, t->frames), perf_ms(t->emu_max), perf_avg_ms(t->work_sum, t->frames), perf_ms(t->work_max),
+            perf_avg_ms(t->copy_sum, t->frames), perf_ms(t->copy_max), perf_avg_ms(t->dispwait_sum, t->frames), perf_ms(t->dispwait_max),
+            perf_avg_ms(t->pace_sum, t->frames), perf_ms(t->pace_max), perf_ms(t->late_max),
+            perf_avg_ms(t->interval_sum, t->frames), perf_ms(t->interval_max), perf_avg_ms(t->tail_sum, t->frames), perf_ms(t->tail_max),
+            t->over_work);
+    fprintf(f, "lifetime_window: gap_avg=%.3f gap_max=%.3f gap_over_18_5=%u gap_over_25=%u gap_over_33_3=%u "
+               "prep_avg=%.3f prep_max=%.3f swap_avg=%.3f swap_max=%.3f draw_avg=%.3f draw_max=%.3f\n",
+            perf_avg_ms(t->gap_sum, t->draws), perf_ms(t->gap_max), t->gap_185, t->gap_25, t->gap_333,
+            perf_avg_ms(t->prep_sum, t->draws), perf_ms(t->prep_max), perf_avg_ms(t->swap_sum, t->draws), perf_ms(t->swap_max),
+            perf_avg_ms(t->draw_sum, t->draws), perf_ms(t->draw_max));
+    static const char *const wlabels[PERF_WBINS] = { "0-4", "4-8", "8-12", "12-14", "14-16", "16-17", "17-20", "20-25", "25-33", "33-50", "50+" };
+    static const char *const glabels[PERF_GBINS] = { "<15", "15-17", "17-18.5", "18.5-20", "20-25", "25-33.5", "33.5-50", "50+" };
+    fprintf(f, "work_hist_ms:");
+    for (int i = 0; i < PERF_WBINS; i++) fprintf(f, " %s=%u", wlabels[i], t->work_hist[i]);
+    fprintf(f, "\ngap_hist_ms:");
+    for (int i = 0; i < PERF_GBINS; i++) fprintf(f, " %s=%u", glabels[i], t->gap_hist[i]);
+    fprintf(f, "\n\n[seconds]\n");
+    fprintf(f, "sec,frames,draws,pic,work_avg_ms,work_max_ms,emu_avg_ms,emu_max_ms,copy_avg_ms,copy_max_ms,"
+               "dispwait_avg_ms,dispwait_max_ms,pace_avg_ms,pace_max_ms,late_max_ms,interval_avg_ms,interval_max_ms,"
+               "tail_avg_ms,over_work,gap_avg_ms,gap_max_ms,gap_over_18_5,gap_over_25,gap_over_33_3,"
+               "prep_avg_ms,prep_max_ms,swap_avg_ms,swap_max_ms,draw_avg_ms,draw_max_ms,ctx\n");
+    int idx[PERF_SECS], n = 0;
+    for (int i = 0; i < PERF_SECS; i++) if (p->used[i]) idx[n++] = i;
+    for (int i = 1; i < n; i++) {
+        int key = idx[i], j = i - 1;
+        while (j >= 0 && p->secs[idx[j]].sec > p->secs[key].sec) { idx[j + 1] = idx[j]; j--; }
+        idx[j + 1] = key;
+    }
+    for (int k = 0; k < n; k++) {
+        perf_sec *b = &p->secs[idx[k]];
+        fprintf(f, "%u,%u,%u,%ux%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,"
+                   "%.3f,%.3f,%u,%u,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s\n",
+                b->sec, b->frames, b->draws, b->pic_w, b->pic_h,
+                perf_avg_ms(b->work_sum, b->frames), perf_ms(b->work_max),
+                perf_avg_ms(b->emu_sum, b->frames), perf_ms(b->emu_max),
+                perf_avg_ms(b->copy_sum, b->frames), perf_ms(b->copy_max),
+                perf_avg_ms(b->dispwait_sum, b->frames), perf_ms(b->dispwait_max),
+                perf_avg_ms(b->pace_sum, b->frames), perf_ms(b->pace_max), perf_ms(b->late_max),
+                perf_avg_ms(b->interval_sum, b->frames), perf_ms(b->interval_max),
+                perf_avg_ms(b->tail_sum, b->frames), b->over_work,
+                perf_avg_ms(b->gap_sum, b->draws), perf_ms(b->gap_max), b->gap_185, b->gap_25, b->gap_333,
+                perf_avg_ms(b->prep_sum, b->draws), perf_ms(b->prep_max),
+                perf_avg_ms(b->swap_sum, b->draws), perf_ms(b->swap_max),
+                perf_avg_ms(b->draw_sum, b->draws), perf_ms(b->draw_max), b->ctx);
+    }
+    fprintf(f, "\n[events]\n");
+    fprintf(f, "slow frames (G=game frame, W=window draw; last %u of %llu)\n", p->ev_count, (unsigned long long)p->tot.events);
+    uint32_t start = (p->ev_head + PERF_EVENTS - p->ev_count) % PERF_EVENTS;
+    for (uint32_t i = 0; i < p->ev_count; i++) {
+        perf_event *e = &p->events[(start + i) % PERF_EVENTS];
+        if (e->kind == 'G')
+            fprintf(f, "G t_ms=%llu sec=%u frame=%u ctx=[%s] emu_ms=%.3f work_ms=%.3f copy_ms=%.3f "
+                       "dispwait_ms=%.3f pace_ms=%.3f late_ms=%.3f interval_ms=%.3f tail_ms=%.3f\n",
+                    (unsigned long long)e->t_ms, e->sec, e->frame, e->ctx, perf_ms(e->emu_us), perf_ms(e->work_us),
+                    perf_ms(e->copy_us), perf_ms(e->dispwait_us), perf_ms(e->pace_us), perf_ms(e->late_us),
+                    perf_ms(e->interval_us), perf_ms(e->tail_us));
+        else
+            fprintf(f, "W t_ms=%llu sec=%u ctx=[%s] gap_ms=%.3f prep_ms=%.3f swap_ms=%.3f draw_ms=%.3f pic=%ux%u\n",
+                    (unsigned long long)e->t_ms, e->sec, e->ctx, perf_ms(e->gap_us), perf_ms(e->prep_us),
+                    perf_ms(e->swap_us), perf_ms(e->draw_us), e->pic_w, e->pic_h);
+    }
+    fclose(f);
+    SDL_UnlockMutex(p->lock);
+    fprintf(stderr, "frame log written: frame_log.txt (%s)\n", reason);
+}
+
+/* safe while the game thread is parked (menu) or stopped (exit) */
+static void perf_flush(sdl *s, const char *reason)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    perf_finalize(s, &p->game_acc, 1);
+    perf_finalize(s, &p->win_acc, 0);
+    perf_write(s, reason);
+    perf_window_reset(s);
+}
+
+static void perf_exit(sdl *s, int stopped)
+{
+    perf_log *p = s->plog;
+    if (!p) return;
+    if (stopped) {
+        perf_finalize(s, &p->game_acc, 1);
+        perf_finalize(s, &p->win_acc, 0);
+    }
+    perf_write(s, "exit");
+    if (p->lock) SDL_DestroyMutex(p->lock);
+    free(p);
+    s->plog = NULL;
+}
 
 #ifdef __SWITCH__
 /* vsync on, an NTSC game, not in a netplay session and not fast or slow: the game runs at the
@@ -445,6 +938,7 @@ static void sram_load(sdl *s)
 static void present(void *user, const uint16_t *px, int w, int h, int pitch)
 {
     sdl *s = user;
+    uint64_t perf_t0 = s->plog ? SDL_GetPerformanceCounter() : 0;
     int curve = SDL_AtomicGet(&s->curve);
 #ifdef __SWITCH__
     int lock = vsync_locked(s);
@@ -461,6 +955,7 @@ static void present(void *user, const uint16_t *px, int w, int h, int pitch)
     s->height = h;
     s->fresh = 1;
     SDL_UnlockMutex(s->lock);
+    uint64_t perf_copy = s->plog ? SDL_GetPerformanceCounter() : 0;
     if (s->frame_event != (Uint32)-1 && !SDL_AtomicSet(&s->frame_posted, 1)) {   /* (the window's thread draws it now, not at its next look) */
         SDL_Event e;
         SDL_zero(e);
@@ -472,10 +967,25 @@ static void present(void *user, const uint16_t *px, int w, int h, int pitch)
         mdrt_capture_picture(s->cap, px, w, h, pitch);
         SDL_UnlockMutex(s->cap_lock);
     }
+    uint64_t perf_wait_start = s->plog ? SDL_GetPerformanceCounter() : 0;
 #ifdef __SWITCH__
-    if (seq)                                              /* (the swap's wait is the frame's time) */
-        while (SDL_AtomicGet(&s->present_done) < seq && !SDL_AtomicGet(&s->quit) && !SDL_AtomicGet(&s->stop)) SDL_Delay(1);
+    if (seq) {                                            /* (the swap's wait is the frame's time) */
+        SDL_LockMutex(s->present_lock);
+        while (SDL_AtomicGet(&s->present_done) < seq && !SDL_AtomicGet(&s->quit) && !SDL_AtomicGet(&s->stop))
+            SDL_CondWaitTimeout(s->present_cond, s->present_lock, 4);
+        SDL_UnlockMutex(s->present_lock);
+    }
 #endif
+    if (s->plog) {
+        perf_log *p = s->plog;
+        uint64_t now = SDL_GetPerformanceCounter();
+        p->cur_present_start = perf_t0;
+        p->cur_present_end = now;
+        p->cur_copy_us = perf_us(p, perf_t0, perf_copy);
+        p->cur_dispwait_us = perf_us(p, perf_wait_start, now);
+        p->cur_present_total_us = perf_us(p, perf_t0, now);
+        p->cur_present_valid = 1;
+    }
 }
 
 static int held(sdl *s) { return !SDL_AtomicGet(&s->session) && (SDL_AtomicGet(&s->paused) || SDL_AtomicGet(&s->in_menu)); }
@@ -791,6 +1301,8 @@ static void apply_wide(sdl *s)
 static int frame_wait(void *user)
 {
     sdl *s = user;
+    uint64_t fw_entry = SDL_GetPerformanceCounter();
+    uint32_t fw_budget_us = 0;
 #ifdef __SWITCH__
     apply_wide(s);
 #endif
@@ -811,9 +1323,16 @@ static int frame_wait(void *user)
         return ending(s);
     }
     if (++s->waits % 300 == 0) sram_save(s);              /* every 5 s when written */
-    while (held(s) && !ending(s)) {
-        if (!SDL_AtomicGet(&s->in_menu) && SDL_AtomicSet(&s->step, 0)) break;   /* one frame on */
-        SDL_Delay(5);
+    int was_held = 0;
+    if (held(s) && !ending(s)) {
+        was_held = 1;
+        if (s->plog) perf_game_pause(s);
+        SDL_AtomicSet(&s->perf_parked, 1);
+        while (held(s) && !ending(s)) {
+            if (!SDL_AtomicGet(&s->in_menu) && SDL_AtomicSet(&s->step, 0)) break;   /* one frame on */
+            SDL_Delay(5);
+        }
+        SDL_AtomicSet(&s->perf_parked, 0);
     }
 #ifdef __SWITCH__
     apply_wide(s);                                        /* (a change made in the menu) */
@@ -830,6 +1349,7 @@ static int frame_wait(void *user)
         s->next_tick = 0;
         uint64_t freq = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
         uint64_t period = freq / 60;
+        fw_budget_us = (uint32_t)(period * 1000000ull / freq);
         if (s->frame_start) {
             while (!ending(s) && now - s->frame_start < period) {
                 uint64_t ms = (period - (now - s->frame_start)) * 1000 / freq;
@@ -844,6 +1364,7 @@ static int frame_wait(void *user)
         uint64_t period = freq * mdrt_frame_mclks(s->m) / mdrt_master_clock(s->m);
         if (slow) period *= 2;
         if (fast) period /= (uint64_t)speed;
+        fw_budget_us = (uint32_t)(period * 1000000ull / freq);
         if (!s->next_tick || now > s->next_tick + period * 4) s->next_tick = now;
         s->next_tick += period;
         while ((now = SDL_GetPerformanceCounter()) < s->next_tick && !ending(s)) {
@@ -871,6 +1392,7 @@ static int frame_wait(void *user)
         }
     } else s->next_tick = 0;
 #endif
+    if (!was_held && s->plog) perf_record_game_frame(s, fw_entry, SDL_GetPerformanceCounter(), fw_budget_us);
     return ending(s);
 }
 
@@ -975,6 +1497,7 @@ static int game_thread(void *user)
 #endif
     sram_load(s);
     s->game(s->m, s->user);
+    perf_game_pause(s);
     sram_save(s);
     SDL_AtomicSet(&s->done, 1);
     return 0;
@@ -1012,6 +1535,8 @@ static int start_game(sdl *s)
 #ifdef __SWITCH__
     SDL_AtomicSet(&s->wide_want, s->widescreen ? MDRT_VDP_MAX_EXTRA : 0);   /* (apply_wide sets the width in gameplay) */
 #endif
+    SDL_AtomicSet(&s->perf_parked, 0);
+    perf_session_reset(s);
     s->thread = SDL_CreateThread(game_thread, "game", s);
     if (!s->thread) { mdrt_free(s->m); s->m = NULL; }
     return s->thread != NULL;
@@ -1030,6 +1555,7 @@ static int stop_game(sdl *s)
     mdrt_free(s->m);
     s->m = NULL;
     SDL_AtomicSet(&s->stop, 0);
+    perf_session_reset(s);
     return 1;
 }
 
@@ -1382,6 +1908,8 @@ static void settings_load(sdl *s)
             "# audio.device: empty for the default. audio.latency: frames of sound queued (1-10).\n"
             "# audio.fm_core: nuked or ymfm. audio.fm_chip: YM2612 or YM3438.\n"
             "# general.fast_forward: times the speed while it is held (0: as fast as it goes).\n"
+            "# general.frame_log: 1 collects frame timing and writes frame_log.txt when the menu opens\n"
+            "# and on exit; 0 off.\n"
             "# capture.replay: the seconds kept for the replay (0: off). capture.gif_scale: 1-3. A\n"
             "# control's key may have Shift+, Ctrl+ or Alt+ before it.\n"
             "# netplay (the Online page): role host, join or both (each connecting to the other at once);\n"
@@ -1496,6 +2024,8 @@ static void settings_load(sdl *s)
     mdrt_settings_default(s->set, "general.slot", "1");
     mdrt_settings_default(s->set, "general.show_fps", "0");
     s->show_fps = mdrt_settings_get_int(s->set, "general.show_fps", 0) != 0;
+    mdrt_settings_default(s->set, "general.frame_log", "0");
+    s->frame_log = mdrt_settings_get_int(s->set, "general.frame_log", 0) != 0;
     s->slot = clamp(mdrt_settings_get_int(s->set, "general.slot", 1), 1, SLOT_COUNT);
     s->pending = -1;
     if (o->noptions > 0) options_from_settings(s);
@@ -2356,10 +2886,15 @@ static void build_page(sdl *s, int page, int select)
     s->redraw = 1;
 }
 
+#ifdef __SWITCH__
+static void warm_ready(sdl *s);
+#endif
+
 static void open_menu(sdl *s, int page, int select)
 {
     s->menu_open = 1;
     SDL_AtomicSet(&s->in_menu, 1);
+    if (s->plog) { s->perf_pending = 1; perf_window_reset(s); }
     memset(s->down, 0, sizeof s->down);                   /* (the game's keys let go) */
     build_page(s, page, select);
     SDL_LockMutex(s->lock);
@@ -2370,7 +2905,11 @@ static void open_menu(sdl *s, int page, int select)
 
 static void close_menu(sdl *s)
 {
+#ifdef __SWITCH__
+    if (s->warm) { s->warm = 0; warm_ready(s); }
+#endif
     s->menu_open = 0;
+    perf_window_reset(s);
     s->binding = -1;
     s->capture = CTRL_NONE;
     memset(s->down, 0, sizeof s->down);                   /* (the key that closed it does not reach the game) */
@@ -2790,19 +3329,29 @@ static void act(sdl *s, int id)
         return;
     case I_UPSCALE:                                       /* (the frame is upscaled again when the menu closes) */
         s->upscale = it->value;
+#ifdef __SWITCH__
+        s->warm = 1;
+#endif
         mdrt_settings_set(s->set, "video.upscaler", mdrt_upscale_name(s->upscale));
         return;
     case I_SCALE:
         s->scale = it->value;
+#ifdef __SWITCH__
+        s->warm = 1;
+#endif
         mdrt_settings_set(s->set, "video.scale", scale_name[s->scale]);
         return;
     case I_ASPECT:
         s->aspect = it->value;
+#ifdef __SWITCH__
+        s->warm = 1;
+#endif
         mdrt_settings_set(s->set, "video.aspect", aspect_name[s->aspect]);
         return;
 #ifdef __SWITCH__
     case I_WIDESCREEN:                                    /* (made on the game thread between frames) */
         s->widescreen = it->value;
+        s->warm = 1;
         mdrt_settings_set(s->set, "video.widescreen", widescreen_name[s->widescreen]);
         SDL_AtomicSet(&s->wide_want, s->widescreen ? MDRT_VDP_MAX_EXTRA : 0);
         return;
@@ -2823,10 +3372,16 @@ static void act(sdl *s, int id)
         return;
     case I_SCANLINES:
         s->scanlines = it->value;
+#ifdef __SWITCH__
+        s->warm = 1;
+#endif
         mdrt_settings_set(s->set, "video.scanlines", scanlines_name[s->scanlines]);
         return;
     case I_MASK:
         s->mask = it->value;
+#ifdef __SWITCH__
+        s->warm = 1;
+#endif
         mdrt_settings_set(s->set, "video.mask", mask_name[s->mask]);
         return;
 #ifndef __SWITCH__
@@ -3196,6 +3751,19 @@ static void tex_destroy(sdl *s, sdl_tex *t)
     SDL_DestroyTexture(t);
 #endif
 }
+static sdl_tex *tex_cache_ready(sdl *s, tex_cache_entry *cache, int n, int w, int h, int target, int linear)
+{
+    for (int i = 0; i < n; i++)
+        if (cache[i].tex && cache[i].w == w && cache[i].h == h) return cache[i].tex;
+    int slot = 0;
+    for (int i = 0; i < n; i++) if (!cache[i].tex) { slot = i; break; }
+    if (cache[slot].tex) { tex_destroy(s, cache[slot].tex); cache[slot].tex = NULL; }
+    cache[slot].tex = tex_create(s, w, h, target, SDL_BLENDMODE_NONE, linear);
+    if (!cache[slot].tex) { cache[slot].w = cache[slot].h = 0; return NULL; }
+    cache[slot].w = w;
+    cache[slot].h = h;
+    return cache[slot].tex;
+}
 static void tex_update(sdl *s, sdl_tex *t, const SDL_Rect *r, const void *px, int pitch)
 {
 #ifdef __SWITCH__
@@ -3313,44 +3881,39 @@ static int gpu_method(int method)
 static int gpu_ready(sdl *s, int method, int w, int h)
 {
     int f = mdrt_upscale_factor(method);
-    int tw = w * f, th = h * f;
-    if (s->gpu_tex && (s->gpu_w != tw || s->gpu_h != th)) { tex_destroy(s, s->gpu_tex); s->gpu_tex = NULL; }
-    if (!s->gpu_tex) {
-        s->gpu_tex = tex_create(s, tw, th, 1, SDL_BLENDMODE_NONE, 0);
-        if (!s->gpu_tex) return 0;
-        s->gpu_w = tw;
-        s->gpu_h = th;
-    }
+    s->gpu_tex = tex_cache_ready(s, s->gpu_cache, TEX_CACHE_SLOTS, w * f, h * f, 1, 0);
+    if (!s->gpu_tex) return 0;
     if (method == MDRT_UPSCALE_MMPX4X) {
-        int mw = w * 2, mh = h * 2;
-        if (s->gpu_mid && (s->gpu_mid_w != mw || s->gpu_mid_h != mh)) { tex_destroy(s, s->gpu_mid); s->gpu_mid = NULL; }
-        if (!s->gpu_mid) {
-            s->gpu_mid = tex_create(s, mw, mh, 1, SDL_BLENDMODE_NONE, 0);
-            if (!s->gpu_mid) return 0;
-            s->gpu_mid_w = mw;
-            s->gpu_mid_h = mh;
-        }
+        s->gpu_mid = tex_cache_ready(s, s->gpu_mid_cache, TEX_CACHE_SLOTS, w * 2, h * 2, 1, 0);
+        if (!s->gpu_mid) return 0;
     }
     return 1;
 }
 #endif
 
 /* the scanlines and mask for a picture of cols x lines shown w x h (made again when either changes) */
-static int tube_ready(sdl *s, int w, int h, int cols, int lines)
+static sdl_tex *tube_ready(sdl *s, int w, int h, int cols, int lines)
 {
-    if (s->tube && s->tube_w == w && s->tube_h == h && s->tube_cols == cols && s->tube_lines == lines
-        && s->tube_scan == s->scanlines && s->tube_mask == s->mask) return 1;
-    if (s->tube) { tex_destroy(s, s->tube); s->tube = NULL; }
+    for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
+        tube_cache_entry *e = &s->tube_cache[i];
+        if (e->tex && e->w == w && e->h == h && e->cols == cols && e->lines == lines
+            && e->scan == s->scanlines && e->mask == s->mask) return e->tex;
+    }
+    tube_cache_entry *slot = &s->tube_cache[0];
+    for (int i = 0; i < TEX_CACHE_SLOTS; i++)
+        if (!s->tube_cache[i].tex) { slot = &s->tube_cache[i]; break; }
+    if (slot->tex) { tex_destroy(s, slot->tex); slot->tex = NULL; }
     uint32_t *px = w > 0 && h > 0 ? malloc((size_t)w * (size_t)h * sizeof *px) : NULL;
     if (px) {
         mdrt_look_overlay(s->scanlines, s->mask, w, h, cols, lines, px, w);
-        s->tube = tex_create(s, w, h, 0, SDL_BLENDMODE_MOD, 0);
-        if (s->tube) tex_update(s, s->tube, NULL, px, w * 4);
+        slot->tex = tex_create(s, w, h, 0, SDL_BLENDMODE_MOD, 0);
+        if (slot->tex) tex_update(s, slot->tex, NULL, px, w * 4);
     }
     free(px);
-    s->tube_w = w; s->tube_h = h; s->tube_cols = cols; s->tube_lines = lines;
-    s->tube_scan = s->scanlines; s->tube_mask = s->mask;
-    return s->tube != NULL;
+    if (!slot->tex) { slot->w = slot->h = slot->cols = slot->lines = slot->scan = slot->mask = 0; return NULL; }
+    slot->w = w; slot->h = h; slot->cols = cols; slot->lines = lines;
+    slot->scan = s->scanlines; slot->mask = s->mask;
+    return slot->tex;
 }
 
 /* frames a second at the top right of the picture (dst: where it is, cols x lines its own size),
@@ -3417,10 +3980,45 @@ static void say_draw(sdl *s, const SDL_Rect *dst, int cols, int lines)
     ren_copy(s, s->say_tex, &src, &to);
 }
 
+#ifdef __SWITCH__
+/* make the cached textures for a 320-wide and a 400-wide picture ahead of time, so the first
+ * frame of a width change does not make its GL resources in the window's draw */
+static void warm_ready(sdl *s)
+{
+    if (!s->ren || !s->targets) return;
+    int ww = 0, wh = 0;
+    ren_output_size(s, &ww, &wh);
+    if (ww <= 0 || wh <= 0) return;
+    int method = s->upscale;
+    int f = mdrt_upscale_factor(method);
+    int gpu_m = gpu_method(method);
+    int gpu_up = gpu_m && swgl_upscale_supported(s->ren, gpu_m);
+    int tube = mdrt_look_tube(s->scanlines, s->mask);
+    int lines = s->cfg && s->cfg->pal ? 240 : 224;
+    int widths[2] = { 320, MDRT_VDP_MAX_WIDTH };
+    for (int i = 0; i < 2; i++) {
+        if (i == 1 && !s->widescreen) break;
+        int cols = widths[i];
+        if (method && gpu_up && !gpu_ready(s, method, cols, lines)) continue;
+        if (method && !gpu_up && !big_ready(s, f)) continue;
+        int w = method ? cols * f : cols, h = method ? lines * f : lines;
+        int aspect = cols > 320 ? MDRT_ASPECT_SQUARE : s->aspect;
+        mdrt_view v = mdrt_view_place(ww, wh, w, h, s->scale, aspect);
+        if (s->scale == MDRT_SCALE_SHARP && v.prescale > 1)
+            tex_cache_ready(s, s->pre_cache, TEX_CACHE_SLOTS, w * v.prescale, h * v.prescale, 1, 1);
+        if (tube) tube_ready(s, v.w, v.h, cols, lines);
+    }
+}
+#endif
+
 /* the game's frame through the looks: blended, upscaled, scaled to the window, then the tube's
  * scanlines and mask multiplied in and the picture added again at their lift (the menu: as it is) */
 static void draw(sdl *s)
 {
+#ifdef __SWITCH__
+    if (s->warm) { s->warm = 0; warm_ready(s); }
+#endif
+    uint64_t perf_t0 = s->plog ? SDL_GetPerformanceCounter() : 0;
     int game = !s->menu_open, method = game ? s->upscale : MDRT_UPSCALE_OFF, blend = game ? s->blend : MDRT_BLEND_OFF;
     int tube = game && mdrt_look_tube(s->scanlines, s->mask);
     if ((method || blend) && !frame_ready(s)) method = blend = 0;
@@ -3510,27 +4108,22 @@ static void draw(sdl *s)
     tex_filter(tex, s->scale == MDRT_SCALE_SHARP ? 1 : 0);
     if (s->scale == MDRT_SCALE_SHARP && v.prescale > 1 && s->targets) {
         int pw = w * v.prescale, ph = h * v.prescale;     /* enlarged by a whole multiple first, then smoothly */
-        if (!s->pre || s->pre_w != pw || s->pre_h != ph) {
-            if (s->pre) tex_destroy(s, s->pre);
-            s->pre = tex_create(s, pw, ph, 1, SDL_BLENDMODE_NONE, 1);
-            if (s->pre) tex_filter(s->pre, 1);
-            s->pre_w = pw;
-            s->pre_h = ph;
-        }
-        if (s->pre) {
+        sdl_tex *pre = tex_cache_ready(s, s->pre_cache, TEX_CACHE_SLOTS, pw, ph, 1, 1);
+        if (pre) {
             tex_filter(tex, 0);
-            ren_target(s, s->pre);
+            ren_target(s, pre);
             ren_copy(s, tex, &src, NULL);
             ren_target(s, NULL);
-            tex = s->pre;
+            tex = pre;
             from = NULL;
             tex_blend(tex, SDL_BLENDMODE_NONE);
         }
     }
     ren_copy(s, tex, from, &dst);
     int lift = tube ? mdrt_look_lift(s->scanlines, s->mask) : 0;
-    if (tube && tube_ready(s, v.w, v.h, cols, lines)) {
-        ren_copy(s, s->tube, NULL, &dst);
+    sdl_tex *tube_tex = tube ? tube_ready(s, v.w, v.h, cols, lines) : NULL;
+    if (tube_tex) {
+        ren_copy(s, tube_tex, NULL, &dst);
         if (lift) {                                       /* (the light they took, given back) */
             tex_blend(tex, SDL_BLENDMODE_ADD);
             tex_mod(tex, lift, lift, lift);
@@ -3540,14 +4133,23 @@ static void draw(sdl *s)
     }
     if (s->show_fps && game) fps_draw(s, &dst, cols, lines);
     if (game || s->say_until) say_draw(s, &dst, cols, lines);
+    uint64_t perf_prep = s->plog ? SDL_GetPerformanceCounter() : 0;
     ren_present(s);
+    uint64_t perf_swap = s->plog ? SDL_GetPerformanceCounter() : 0;
 #ifdef __SWITCH__
-    if (fresh) SDL_AtomicSet(&s->present_done, SDL_AtomicGet(&s->present_seq));   /* (the game thread waits) */
+    if (fresh) {                                          /* (the game thread waits) */
+        SDL_LockMutex(s->present_lock);
+        SDL_AtomicSet(&s->present_done, SDL_AtomicGet(&s->present_seq));
+        SDL_CondSignal(s->present_cond);
+        SDL_UnlockMutex(s->present_lock);
+    }
 #endif
     SDL_AtomicAdd(&s->frames_made, 1);                   /* (frames actually drawn, a second) */
 #ifdef __SWITCH__
     gunstars_saltynx_frame((uint32_t)ww, (uint32_t)wh); /* (FPS and resolution for SaltyNX overlays) */
 #endif
+    if (s->plog && fresh && game)
+        perf_record_window_frame(s, perf_t0, perf_prep, perf_swap, SDL_GetPerformanceCounter(), cols, lines, ww, wh);
 }
 
 static void window_event(sdl *s, const SDL_WindowEvent *e)
@@ -3565,6 +4167,8 @@ static void window_event(sdl *s, const SDL_WindowEvent *e)
             mdrt_settings_set_int(s->set, "window.width", e->data1);
             mdrt_settings_set_int(s->set, "window.height", e->data2);
         }
+#else
+        s->warm = 1;
 #endif
         s->redraw = 1;
         break;
@@ -3829,7 +4433,7 @@ static void switch_mode_poll(sdl *s)
     if (!s->win) return;
     Uint32 now = SDL_GetTicks();
     if ((Sint32)(next - now) > 0) return;
-    next = now + 100;
+    next = now + 500;
     /* ask for the 460.8 MHz handheld GPU profile (384 MHz if refused); docking keeps its own */
     gunstars_clock_set(1);
     int op_docked = appletGetOperationMode() == AppletOperationMode_Console;
@@ -3851,6 +4455,7 @@ static void switch_mode_poll(sdl *s)
     if (w != tw || h != th) {
         SDL_SetWindowSize(s->win, tw, th);
         set_vsync(s);                                    /* (the swap's surface is new: set the interval again) */
+        s->warm = 1;
         s->redraw = 1;
         SDL_GetWindowSize(s->win, &w, &h);
     }
@@ -3978,11 +4583,17 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
 #endif
     for (int i = 0; i < SDL_NumJoysticks(); i++) ctrl_added(s, i);
     s->lock = SDL_CreateMutex();
+#ifdef __SWITCH__
+    s->present_lock = SDL_CreateMutex();
+    s->present_cond = SDL_CreateCond();
+    s->warm = 1;
+#endif
     s->cap_lock = SDL_CreateMutex();
     s->save_lock = SDL_CreateMutex();
     s->cap = mdrt_capture_new(0);
     if (!s->cap) s->replay = 0;
     else capture_set(s);
+    perf_init(s);
     cfg->platform = (mdrt_platform){ .user = s, .present = present, .audio = audio, .wait = frame_wait, .input = input, .requests = requests,
                                      .request_path = request_path, .idle = idle };
     mdrt_menu_init(&s->menu);
@@ -4025,6 +4636,10 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
         read_buttons(s);
         text_input_sync(s);
         draw(s);
+        if (s->perf_pending && (!s->thread || SDL_AtomicGet(&s->perf_parked) || SDL_AtomicGet(&s->done))) {
+            s->perf_pending = 0;
+            perf_flush(s, "menu");
+        }
         check_pending(s);
         show_note(s);
         check_saves(s, 0);
@@ -4067,6 +4682,7 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
     if (s->rec) record(s);                                /* (a recording at quitting: saved) */
     if (saving_percent(s) >= 0) { printf("finishing the GIF...\n"); fflush(stdout); }
     check_saves(s, 1);
+    perf_exit(s, stopped);
 #ifdef __SWITCH__
     if (s->sw_audio_thread) { SDL_AtomicSet(&s->sw_audio_quit, 1); SDL_WaitThread(s->sw_audio_thread, NULL); s->sw_audio_thread = NULL; }
     if (s->sw_audio_lock) SDL_DestroyMutex(s->sw_audio_lock);
@@ -4086,12 +4702,14 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
 #ifdef __SWITCH__
     if (s->ren) {
         if (s->tex) tex_destroy(s, s->tex);
-        if (s->pre) tex_destroy(s, s->pre);
         if (s->big_tex) tex_destroy(s, s->big_tex);
-        if (s->tube) tex_destroy(s, s->tube);
         if (s->fps_tex) tex_destroy(s, s->fps_tex);
-        if (s->gpu_tex) tex_destroy(s, s->gpu_tex);
-        if (s->gpu_mid) tex_destroy(s, s->gpu_mid);
+        for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
+            if (s->pre_cache[i].tex) tex_destroy(s, s->pre_cache[i].tex);
+            if (s->tube_cache[i].tex) tex_destroy(s, s->tube_cache[i].tex);
+            if (s->gpu_cache[i].tex) tex_destroy(s, s->gpu_cache[i].tex);
+            if (s->gpu_mid_cache[i].tex) tex_destroy(s, s->gpu_mid_cache[i].tex);
+        }
     }
     swgl_renderer *swren = s->ren;
     SDL_Window *swin = s->win;
@@ -4100,6 +4718,10 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
         mdrt_free(s->m);
         mdrt_capture_free(s->cap);
         SDL_DestroyMutex(s->lock); SDL_DestroyMutex(s->cap_lock); SDL_DestroyMutex(s->save_lock);
+#ifdef __SWITCH__
+        if (s->present_lock) SDL_DestroyMutex(s->present_lock);
+        if (s->present_cond) SDL_DestroyCond(s->present_cond);
+#endif
         net_free_owned(s);
         free(s->loud); free(s->stretched); free(s->rom); free(s);
     }

@@ -395,6 +395,16 @@ static int native_wide_left_clamp(void *user)
 }
 #endif
 
+/* a short game-state label for frame_log.txt (general.frame_log) */
+static const char *native_frame_context(void *user)
+{
+    (void)user;
+    static char text[64];
+    snprintf(text, sizeof text, "mode=%02X modeState=%02X stage=%02X camStep=%02X camX=%04X",
+             rd16(v_mode), rd16(v_modeState), rd16(v_stage4), rd16(v_cameraStep), rd16(v_camX));
+    return text;
+}
+
 /* an option that changes the simulation, into netplay's identity */
 static void add_setup(char *setup, size_t size, const char *opt, const char *value)
 {
@@ -502,7 +512,7 @@ int main(int argc, char **argv)
         mdrt_sdl_options o = { .title = "Gunstar Heroes", .scale = scale, .app = "gunstar",
                                .rom_path = rom_given, .rom_default = rom,
                                .rom_hint = "Gunstar Heroes (U): the 1 MB cartridge",
-                               .rom_check = rom_ok, .rom_use = rom_use };
+                               .rom_check = rom_ok, .rom_use = rom_use, .frame_context = native_frame_context };
 #ifdef __SWITCH__
         o.wide_gameplay = native_wide_gameplay;
         o.wide_shift = native_wide_shift;
