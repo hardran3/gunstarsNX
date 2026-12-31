@@ -57,6 +57,40 @@ static int wide_center(const mdrt_vdp *v, int extra_columns, int x_shift)
     return center + x_shift;
 }
 
+/* a tile's pixels in a layer from output x: px is its source pixel at x and the run stays inside
+ * one tile (so the name table entry and the tile's row are read once for the run) */
+static void scroll_run(const mdrt_vdp *v, struct layer *out, int x, int px, int py, int run, uint16_t e)
+{
+    const uint8_t *vram = v->s.vram;
+    int fy = py & 7, y = (e & 0x1000) ? 7 - fy : fy;
+    const uint8_t *row = vram + ((uint32_t)(e & 0x7FF) << 5) + ((uint32_t)y << 2);
+    uint8_t pal = (uint8_t)(((e >> 13) & 3) << 4), pr = (uint8_t)(e >> 15);
+    int flip = (e & 0x0800) != 0;
+    for (int i = 0; i < run; i++) {
+        int tx = (px + i) & 7;
+        if (flip) tx = 7 - tx;
+        uint8_t b = row[tx >> 1];
+        uint8_t c = (uint8_t)((tx & 1) ? (b & 0xF) : (b >> 4));
+        out->col[x + i] = (uint8_t)(c ? (pal | c) : 0);
+        out->pri[x + i] = pr;
+    }
+}
+
+/* how many pixels from x to end keep one source tile (with the window bug's jump and wrap) */
+static int scroll_run_len(int x, int end, int center, int hscroll, int bug_x, int fine, int xmask, int *px_out)
+{
+    int sx = x - center;
+    int px = (sx - hscroll + (bug_x && sx >= bug_x && sx < bug_x + fine ? 16 : 0)) & xmask;
+    int run = 8 - (px & 7);
+    if (run > end - x) run = end - x;
+    if (bug_x && fine) {
+        if (sx < bug_x && sx + run > bug_x) run = bug_x - sx;
+        else if (sx >= bug_x && sx < bug_x + fine && sx + run > bug_x + fine) run = bug_x + fine - sx;
+    }
+    *px_out = px;
+    return run;
+}
+
 /* bug_x: plane A's left edge next to a window on the left (0 when none), in the plane's source
  * pixels. The partly shown plane A column there shows the tiles of the column after it (the
  * "window bug": the vdptest vector, docs/HARDWARE.md). In wide mode the output x is the source x
@@ -75,13 +109,11 @@ static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscrol
     int ymask = h * 8 - 1, xmask = w * 8 - 1;
     if (!(v->s.reg[11] & 4)) {                            /* the plane's one vertical scroll */
         int py = (line + v->s.vsram[plane]) & ymask;
-        for (int x = 0; x < out_w; x++) {
-            int sx = x - center;
-            int px = (sx - hscroll + (bug_x && sx >= bug_x && sx < bug_x + fine ? 16 : 0)) & xmask;
+        for (int x = 0; x < out_w; ) {
+            int px, run = scroll_run_len(x, out_w, center, hscroll, bug_x, fine, xmask, &px);
             uint16_t e = vword(v, table + (uint32_t)(((py >> 3) * w + (px >> 3)) << 1));
-            int c = tile_pixel(v, e, px & 7, py & 7);
-            out->col[x] = (uint8_t)(c ? (((e >> 13) & 3) << 4) | c : 0);
-            out->pri[x] = (uint8_t)(e >> 15);
+            scroll_run(v, out, x, px, py, run, e);
+            x += run;
         }
         return;
     }
@@ -106,13 +138,11 @@ static void scroll_plane(const mdrt_vdp *v, int line, uint32_t table, int hscrol
         if (end > out_w) end = out_w;
         if (end <= x) end = x + 1;
         int py = (line + vs) & ymask;
-        for (; x < end; x++) {
-            int sx = x - center;
-            int px = (sx - hscroll + (bug_x && sx >= bug_x && sx < bug_x + fine ? 16 : 0)) & xmask;
+        while (x < end) {
+            int px, run = scroll_run_len(x, end, center, hscroll, bug_x, fine, xmask, &px);
             uint16_t e = vword(v, table + (uint32_t)(((py >> 3) * w + (px >> 3)) << 1));
-            int c = tile_pixel(v, e, px & 7, py & 7);
-            out->col[x] = (uint8_t)(c ? (((e >> 13) & 3) << 4) | c : 0);
-            out->pri[x] = (uint8_t)(e >> 15);
+            scroll_run(v, out, x, px, py, run, e);
+            x += run;
         }
     }
 }
@@ -212,17 +242,20 @@ static void draw_line(const mdrt_vdp *v, int line, int extra_columns, uint16_t *
         a.pri[x] = (uint8_t)(e >> 15);
     }
     sprites(v, line, out_w, center, &s);
+    const uint8_t *scol = s.col, *spri = s.pri, *acol = a.col, *apri = a.pri, *bcol = b.col, *bpri = b.pri;
+    const uint16_t *cram = v->s.cram;
+    int lcb = (v->s.reg[0] & 0x20) != 0;
     for (int x = 0; x < out_w; x++) {
+        uint8_t sc = scol[x], ac = acol[x], bc = bcol[x], c;
+        if (sc && spri[x]) c = sc;
+        else if (ac && apri[x]) c = ac;
+        else if (bc && bpri[x]) c = bc;
+        else if (sc) c = sc;
+        else if (ac) c = ac;
+        else c = bc;
         int sx = x - center;
-        uint8_t c = 0;
-        if (s.col[x] && s.pri[x]) c = s.col[x];
-        else if (a.col[x] && a.pri[x]) c = a.col[x];
-        else if (b.col[x] && b.pri[x]) c = b.col[x];
-        else if (s.col[x]) c = s.col[x];
-        else if (a.col[x]) c = a.col[x];
-        else if (b.col[x]) c = b.col[x];
-        if (sx >= 0 && sx < 8 && (v->s.reg[0] & 0x20)) c = 0; /* R0 LCB: the left column blanked */
-        o[x] = c ? v->s.cram[c] : back;
+        if (lcb && sx >= 0 && sx < 8) c = 0;              /* R0 LCB: the left column blanked */
+        o[x] = c ? cram[c] : back;
         if (idx) idx[x] = c;
     }
 }

@@ -195,6 +195,26 @@ static const char *const off_on[2] = { "off", "on" };
 static const char *const colours_name[3] = { "standard", "full", "console" };
 static const char *const colours_label[3] = { "standard", "full range", "console" };
 static const int colours_curve[3] = { MDRT_RGB_GPGX, MDRT_RGB_LINEAR, MDRT_RGB_CONSOLE };
+/* 9-bit VDP colour (3 bits each) to ARGB for each curve, and each curve's level to another's */
+static uint32_t colour_lut[3][512];
+static uint8_t colour_conv[3][3][256];
+static void colour_tables_init(void)
+{
+    uint8_t levels[3][8];
+    for (int c = 0; c < 3; c++) {
+        for (int i = 0; i < 512; i++) {
+            uint16_t v = (uint16_t)(((i & 7) << 1) | (((i >> 3) & 7) << 5) | (((i >> 6) & 7) << 9));
+            colour_lut[c][i] = 0xFF000000u | mdrt_vdp_rgb(v, c);
+        }
+        for (int l = 0; l < 8; l++)
+            levels[c][l] = (uint8_t)(mdrt_vdp_rgb((uint16_t)((l << 1) | (l << 5) | (l << 9)), c) >> 16);
+    }
+    for (int o = 0; o < 3; o++)
+        for (int n = 0; n < 3; n++) {
+            for (int v = 0; v < 256; v++) colour_conv[o][n][v] = (uint8_t)v;
+            for (int l = 0; l < 8; l++) colour_conv[o][n][levels[o][l]] = levels[n][l];
+        }
+}
 static const char *const blend_name[MDRT_BLEND_COUNT] = { "off", "dither", "soft" };
 static const char *const blend_label[MDRT_BLEND_COUNT] = { "off", "dithering", "everything" };
 static const char *const scanlines_name[MDRT_SCANLINES_COUNT] = { "off", "light", "medium", "heavy" };
@@ -324,7 +344,6 @@ typedef struct sdl {
     SDL_atomic_t fast_speed;    /* fast-forward's times the speed (0: as fast as it goes) */
     SDL_mutex *lock;
     uint32_t picture[PIC_W * PIC_H];   /* w x h, pitch w */
-    uint16_t raw[PIC_W * PIC_H];       /* the picture's VDP colours (made RGB again when the colours change) */
     int width, height, fresh, redraw;
     SDL_atomic_t curve;         /* the colours' levels: mdrt_vdp_rgb's curve */
     SDL_atomic_t buttons[MDRT_PADS], quit, stop, paused, in_menu, done;
@@ -944,13 +963,16 @@ static void present(void *user, const uint16_t *px, int w, int h, int pitch)
     int lock = vsync_locked(s);
     int seq = lock ? SDL_AtomicAdd(&s->present_seq, 1) + 1 : 0;
 #endif
+    const uint32_t *lut = colour_lut[curve];
     SDL_LockMutex(s->lock);
-    for (int y = 0; y < h; y++)
+    for (int y = 0; y < h; y++) {
+        const uint16_t *src = px + y * pitch;
+        uint32_t *dst = s->picture + y * w;
         for (int x = 0; x < w; x++) {
-            uint16_t c = px[y * pitch + x];
-            s->raw[y * w + x] = c;
-            s->picture[y * w + x] = 0xFF000000u | mdrt_vdp_rgb(c, curve);
+            uint16_t c = src[x];
+            dst[x] = lut[((c >> 1) & 7u) | ((c >> 2) & 0x38u) | ((c >> 3) & 0x1C0u)];
         }
+    }
     s->width = w;
     s->height = h;
     s->fresh = 1;
@@ -3356,16 +3378,26 @@ static void act(sdl *s, int id)
         SDL_AtomicSet(&s->wide_want, s->widescreen ? MDRT_VDP_MAX_EXTRA : 0);
         return;
 #endif
-    case I_COLOURS:                                       /* (the picture under the menu made again) */
+    case I_COLOURS: {                                     /* (the picture under the menu made again) */
+        int old_curve = colours_curve[s->colours], new_curve;
         s->colours = it->value;
+        new_curve = colours_curve[s->colours];
         mdrt_settings_set(s->set, "video.colours", colours_name[s->colours]);
-        SDL_AtomicSet(&s->curve, colours_curve[s->colours]);
+        SDL_AtomicSet(&s->curve, new_curve);
         SDL_LockMutex(s->lock);
-        for (int y = 0; y < s->height; y++)
-            for (int x = 0; x < s->width; x++) s->picture[y * s->width + x] = 0xFF000000u | mdrt_vdp_rgb(s->raw[y * s->width + x], colours_curve[s->colours]);
+        if (old_curve != new_curve) {
+            const uint8_t *conv = colour_conv[old_curve][new_curve];
+            for (int y = 0; y < s->height; y++)
+                for (int x = 0; x < s->width; x++) {
+                    uint32_t p = s->picture[y * s->width + x];
+                    s->picture[y * s->width + x] = 0xFF000000u | ((uint32_t)conv[(p >> 16) & 0xFF] << 16) |
+                        ((uint32_t)conv[(p >> 8) & 0xFF] << 8) | conv[p & 0xFF];
+                }
+        }
         s->fresh = 1;
         SDL_UnlockMutex(s->lock);
         return;
+    }
     case I_BLEND:                                         /* (these three: from when the menu closes) */
         s->blend = it->value;
         mdrt_settings_set(s->set, "video.blend", blend_name[s->blend]);
@@ -4501,6 +4533,7 @@ int mdrt_sdl_run(mdrt_config *cfg, const mdrt_sdl_options *o, mdrt_game_fn game,
 {
     sdl *s = calloc(1, sizeof *s);
     if (!s) return 1;
+    colour_tables_init();
     s->o = o; s->cfg = cfg; s->game = game; s->user = user;
     s->binding = -1;
     s->capture = CTRL_NONE;
