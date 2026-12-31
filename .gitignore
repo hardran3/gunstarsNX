@@ -21,6 +21,7 @@ __pycache__/
 
 # local planning notes (kept outside the repository)
 /PORTING_PLAN.md
+/STAGE2-WS.md
 
 # run output
 /settings.ini
